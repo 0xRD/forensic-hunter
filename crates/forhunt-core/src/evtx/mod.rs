@@ -45,6 +45,9 @@ impl Artifact for EvtxArtifact {
         path.extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("evtx"))
     }
+    fn maybe_name(&self, path: &Path) -> bool {
+        crate::artifact::name_has(path, &["evtx"])
+    }
     fn open(&self, path: &Path, opts: &ParseOptions) -> anyhow::Result<Arc<dyn Source>> {
         Ok(Arc::new(EvtxSource::open(path, opts)?))
     }

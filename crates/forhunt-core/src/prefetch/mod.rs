@@ -56,6 +56,9 @@ impl Artifact for PrefetchArtifact {
         path.extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("pf"))
     }
+    fn maybe_name(&self, path: &Path) -> bool {
+        crate::artifact::name_has(path, &[".pf"])
+    }
     fn open(&self, path: &Path, opts: &ParseOptions) -> anyhow::Result<Arc<dyn Source>> {
         Ok(Arc::new(PrefetchSource::open(path, opts)?))
     }

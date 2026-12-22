@@ -239,7 +239,8 @@ fn is_firewall_log(head: &[u8]) -> bool {
 fn unrotated(name: &str) -> &str {
     let mut base = name;
     loop {
-        let mut b = base.trim_end_matches(|c: char| c.is_ascii_digit() || c == '-' || c == '.');
+        let mut b =
+            base.trim_end_matches(|c: char| c.is_ascii_digit() || matches!(c, '-' | '.' | '_'));
         for end in [".old", ".bak", ".orig", ".prev"] {
             b = b.strip_suffix(end).unwrap_or(b);
         }
@@ -271,7 +272,8 @@ impl Artifact for FirewallArtifact {
         let base = unrotated(&name);
         match base.rsplit_once('.') {
             Some((_, ext)) => EXTENSIONS.contains(&ext),
-            None => matches!(base, "syslog" | "messages"),
+            // `fw01/20240311`: a file a day, named by its date alone.
+            None => base.is_empty() || matches!(base, "syslog" | "messages"),
         }
     }
     fn open(&self, path: &Path, opts: &ParseOptions) -> anyhow::Result<Arc<dyn Source>> {

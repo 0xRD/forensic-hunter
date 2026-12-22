@@ -69,6 +69,9 @@ impl Artifact for RegistryArtifact {
             NAMES.contains(&n.as_str())
         })
     }
+    fn maybe_name(&self, path: &Path) -> bool {
+        crate::artifact::name_has(path, NAMES)
+    }
     fn open(&self, path: &Path, opts: &ParseOptions) -> anyhow::Result<Arc<dyn Source>> {
         Ok(Arc::new(RegistrySource::open(path, opts)?))
     }

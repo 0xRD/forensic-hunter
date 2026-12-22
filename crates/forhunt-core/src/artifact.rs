@@ -117,6 +117,14 @@ pub trait Source: Send + Sync {
     }
 }
 
+/// True if the file name holds one of `words`, whatever the case.
+pub(crate) fn name_has(path: &Path, words: &[&str]) -> bool {
+    path.file_name().is_some_and(|n| {
+        let n = n.to_string_lossy().to_ascii_lowercase();
+        words.iter().any(|w| n.contains(w))
+    })
+}
+
 pub trait Artifact: Send + Sync {
     fn name(&self) -> &'static str;
     /// True if `head` (the first bytes of a file) looks like this artifact.
@@ -125,7 +133,7 @@ pub trait Artifact: Send + Sync {
     /// directories, before opening anything).
     fn matches_name(&self, path: &Path) -> bool;
     /// True if the name allows this artifact without telling it apart from
-    /// other files (`*.log`): a directory walk then reads the first bytes and
+    /// other files (`*.log`, `Security.evtx.bak`): a directory walk then reads the first bytes and
     /// takes the file only if [`Artifact::sniff`] does.
     fn maybe_name(&self, _path: &Path) -> bool {
         false

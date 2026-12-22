@@ -81,6 +81,9 @@ impl Artifact for MailArtifact {
         path.extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("pst") || e.eq_ignore_ascii_case("ost"))
     }
+    fn maybe_name(&self, path: &Path) -> bool {
+        crate::artifact::name_has(path, &[".pst", ".ost"])
+    }
     fn open(&self, path: &Path, opts: &ParseOptions) -> anyhow::Result<Arc<dyn Source>> {
         Ok(Arc::new(MailSource::open(path, opts)?))
     }

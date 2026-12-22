@@ -50,6 +50,10 @@ impl Artifact for MftArtifact {
             n == "$mft" || n == "%24mft" || n.ends_with(".mft")
         })
     }
+    fn maybe_name(&self, path: &Path) -> bool {
+        // `$MFTMirr` repeats the first records.
+        crate::artifact::name_has(path, &["mft"]) && !crate::artifact::name_has(path, &["mirr"])
+    }
     fn open(&self, path: &Path, opts: &ParseOptions) -> anyhow::Result<Arc<dyn Source>> {
         Ok(Arc::new(MftSource::open(path, opts)?))
     }
