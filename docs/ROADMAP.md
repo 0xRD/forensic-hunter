@@ -13,8 +13,7 @@ Open work, roughly by priority.
   ShimCache before Windows 10, scheduled task actions, ShellBags in
   `UsrClass.dat`, SID to account name, control sets other than the current one.
 - Prefetch: MFT references of loaded files.
-- NTFS: MFTECmd-layout CSV option, `$I30` / `$LogFile`, hard links (one event
-  set per name), attribute lists (names in extension records).
+- NTFS: MFTECmd-layout CSV option, `$I30` / `$LogFile`.
 
 ## Commands
 - `sigma`: `value_percentile` correlations; correlations of correlations;

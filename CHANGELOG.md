@@ -1,5 +1,56 @@
 # Changelog
 
+## Unreleased
+
+Fixes from a full audit of 0.9.0 (one pass using the program against independent
+parsers, two reading the code). On intact evidence the events are the same as before;
+the changes concern damaged, old or unusual files, and answers that were too confident.
+
+Events that were lost or misread:
+- EVTX: records after a damaged header, or in a chunk whose header was not updated
+  (log copied from a running machine), are read.
+- Registry: a hive with a `Software` key at its root (`NTUSER.DAT`), hidden SAM accounts
+  (`NotInNames`), a missing first `.LOG`, old Amcache and UserAssist layouts, `RunOnceEx`
+  subkeys, 32-bit `AppInit_DLLs`.
+- NTFS: names and sizes kept in extension records, every name of a file with hard links
+  (`OtherPaths`), damage reported in every part of the journal (`Damaged`).
+- Mail: items in large heaps of recent `.ost` files, code pages other than Windows-1252,
+  `SentBy` when someone sends for another. A damaged attachment is marked `Incomplete`,
+  with no size or hash instead of wrong ones.
+- Firewall: logs over several New Years without a year in their lines are dated year by
+  year; the hour repeated when clocks go back is marked `AmbiguousTime`. FortiGate lines
+  without `eventtime` had no time, and a user name or user agent could choose the vendor,
+  the outcome or the source address.
+
+Checklists no longer say "nothing found" about what was not read:
+- An empty field (4688 without command line), a missing second log or a log that starts
+  after `--until` is a gap, not a `NO_HIT`.
+- The report starts with what was read, unreadable and damaged; `NO_HIT` rows drawn from a
+  damaged file say `PARTIAL SOURCE` (JSON: `partial_source`).
+- Queries that looked at the wrong field, channel or event ids: FH-DEF-008, 014, 021,
+  FH-EXE-003, 004, FH-IMP-006, 008, FH-CRED-013, FH-AD-012, FH-LAT-010, 012, FH-MAIL-002,
+  FH-FS-013, 031. An unknown `--tactic` is an error.
+
+Sigma, Hayabusa, IOC, filters:
+- Sigma: GUIDs written `{...}`, `'|all'` keywords and registry rules on Security 4657 match;
+  a rule derived from another no longer disables it; `-F jsonl` is not capped at 200
+  any more; a capped `-g` says so (`groups`, `groups_shown`).
+- `hayabusa -p` gives an id only if the event with that record number has the detection's
+  event id, host and time: a log of another machine gave ids of unrelated events. An
+  unknown level is shown.
+- IOC: hosts in a host field are kept whatever their case or suffix; every delegated
+  top-level domain is public; `--public` says how many it left out (`internal_left_out`).
+- `--until` includes the microsecond it names. `Name=value` ignores blanks at the ends
+  (`NtLmSsp `). A payload field no longer hides the System value of the same name, and
+  every value of a repeated field counts (`Name[2]` in the output). Empty `-e`, `-c` and
+  `--computer` are errors, not "everything".
+
+Evidence:
+- No output can overwrite a log or another artifact, even one that was not named in the
+  command; `--split` checks each file it creates.
+- Files a folder walk leaves out are counted in a warning, and artifacts under an unusual
+  name are recognised by content.
+
 ## 0.9.0 (2026-12-22)
 
 Firewall and VPN logs (beta), in the same timeline as the hosts. If a line is misread,

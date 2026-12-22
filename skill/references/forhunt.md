@@ -12,7 +12,7 @@ read-only, positional reads).
 | `timeline` | events from all inputs merged by time | `llm`, cap 200 (earliest first) |
 | `show <id>... -p <paths>` | one event in full (`-F json|xml|llm`; `xml`/`raw` is the native record: EVTX XML, hex dump for NTFS) | `json` |
 | `parse` | every event (machine use only) | `jsonl` |
-| `hayabusa <file>` | normalise Hayabusa JSON/JSONL output, attach forhunt ids (`-p <evtx dir>`); `-g` groups per rule and host | `llm`, cap 200 |
+| `hayabusa <file>` | normalise Hayabusa JSON/JSONL output, attach forhunt ids (`-p <evtx dir>`; `null` when the event with that record number is not the detection's); `-g` groups per rule and host | `llm`, cap 200 |
 | `sigma <paths>` | run Sigma / Hayabusa rules (installed hayabusa-rules and your own, `-R DIR`), built in; `-g` groups per rule and host, `--min-level`, `--rule-id`, `--list-rules`, `-F jsonl` for full events. See `sigma-rules.md` | `llm`, cap 200 (most severe kept) |
 | `ioc <paths>` | IP addresses, domains, URLs, file hashes and e-mail addresses of every artifact, with their events (section IOCs below) | `llm`, 25 per type |
 | `checklist <paths> -k checklists.json` | one-pass sweep of every detection check: log source coverage, query hits, pre-filled status file (`-F md|json`, `--tactic`, `--actionable` for HIT?/REVIEW rows only); per query: source events, covered events (tested fields present), matches | markdown |
@@ -258,7 +258,7 @@ read whole into memory.
 | Option | Meaning |
 |---|---|
 | `-T, --type ip,domain,url,hash,email` | only these types (also `ipv4`, `ipv6`, `md5`, `sha1`, `sha256`) |
-| `--public` | leave out internal ones: private and reserved addresses, internal names, domains of the computers in the evidence |
+| `--public` | leave out internal ones: private and reserved addresses, internal names, domains of the computers in the evidence (how many: `internal_left_out`) |
 | `--sort count\|rare\|first` | most events first (default), fewest first, first seen first |
 | `--defang` | `1[.]1[.]1[.]1`, `hxxps://evil[.]com/a`: for a report or a mail |
 | `-n N` | per type (default 25 in `llm`, no cap in `jsonl` and `csv`; 0 = no cap) |

@@ -198,6 +198,8 @@ registry checks otherwise light up on the installation itself. Coverage still
 looks at the whole evidence, and the rows outside the window stay your call: the
 intrusion can be older than you think.
 `NO_HIT` rows that say *not covered* are blind spots: name them in the report.
+So are the unreadable and damaged files listed at its head: a `NO_HIT` that says
+`PARTIAL SOURCE` only covers what could be read of the file.
 
 Then, tactic by tactic (order in `references/checklists/INDEX.md`), for every
 check in `references/checklists/<tactic>.yaml`:

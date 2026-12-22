@@ -24,7 +24,7 @@ Any folder of Sigma rules works; each source is read the way it is written:
 | Set | Licence | Notes |
 |---|---|---|
 | [hayabusa-rules](https://github.com/Yamato-Security/hayabusa-rules) (the installer offers it) | DRL 1.1 | Sigma + Hayabusa rules with `Channel`/`EventID` written in; 3 correlations |
-| [SigmaHQ/sigma](https://github.com/SigmaHQ/sigma) | DRL 1.1 | ~2,700 Windows rules, scoped by `logsource`; when hayabusa-rules is loaded too, its converted copies run instead of the originals |
+| [SigmaHQ/sigma](https://github.com/SigmaHQ/sigma) | DRL 1.1 | ~2,700 Windows rules, scoped by `logsource`; when hayabusa-rules is loaded too, its converted copies (they have a `ruletype`) run instead of the originals |
 | [mdecrevoisier/SIGMA-detection-rules](https://github.com/mdecrevoisier/SIGMA-detection-rules) | CC0 | Active Directory and Security log rules, many correlations |
 | [mbabinski/Sigma-Rules](https://github.com/mbabinski/Sigma-Rules) | GPL-3.0 | threat-report rules |
 | [magicsword-io/LOLDrivers](https://github.com/magicsword-io/LOLDrivers) `detections/sigma*` | Apache-2.0 | vulnerable / malicious driver loads (Sysmon 6) |
@@ -59,7 +59,7 @@ forhunt sigma EVIDENCE -F jsonl -n 0 -o "$CASE/work/sigma.jsonl"   # every detec
 | `--noisy` / `--deprecated` | also run `noisy_rules.txt` rules / deprecated and unsupported rules |
 | `--rule-id ID` | only these rules (repeatable) |
 | `-g` | group per (rule, host): `n`, `first`, `last`, `eid`, up to 5 `ids` |
-| `-n N` | cap (default 200; the most severe detections are kept) |
+| `-n N` | cap (default 200, none with `-F jsonl`; the most severe detections are kept, or groups with `-g`) |
 
 `llm` keys: `id` (forhunt id for `show`), `t`, `h`, `ch`, `eid`, `rec`
 (EventRecordID), `lvl`, `rule`, `rid` (rule id), `mitre`, `auth`, `d` (the
@@ -68,8 +68,7 @@ rule's `details` template filled in, else the event's key fields). Summary:
 `top_rules`, `top_hosts`.
 
 stderr gives the load summary: rules loaded, rules skipped by design
-(deprecated, unsupported, noisy, excluded, below the level, correlation rules,
-`count()` aggregations, `expand` placeholders without values) and rules that
+(deprecated, unsupported, noisy, excluded, below the level, `expand` placeholders without values) and rules that
 did not compile, with the reason. Nothing is dropped silently.
 
 ## Writing a rule

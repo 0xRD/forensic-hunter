@@ -38,6 +38,8 @@ forhunt timeline E --since <t> --until <t>               # merged with logs, NTF
 - Same for id 30: only the newest entry of a list was typed at that time.
 - Network dates (`CreatedLocal`, `LastConnectedLocal`) are the machine's local
   time, unlike everything else. Read `TimeZone` (id 2) before comparing.
+- `NotInNames` on a SAM account: it is missing from the `Names` key, a way to hide an
+  account from `net user`. Treat it as a strong lead.
 - A SAM account's creation is approximated by its `Names` key. `LogonCount`
   covers local logons only **[K]**.
 - BAM paths use `\Device\HarddiskVolumeN`, prefetch `\VOLUME{...}`, ShimCache

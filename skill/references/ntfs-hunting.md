@@ -15,7 +15,7 @@ against a source in the session that wrote this file; treat them as leads.
 | Source | Strong at | Weak at |
 |---|---|---|
 | `$MFT` event 16 (`$SI` times) | Names, sizes, flags, ADS names, Zone.Identifier text, deleted-but-not-reused records | The `$SI` times can be set by user-mode code (timestomping) |
-| `$MFT` event 48 (`$FN` times) | Creation / move time that a user-mode tool cannot set directly; name kept for deleted files | One name per hard link; updated only at some events (rename, move) |
+| `$MFT` event 48 (`$FN` times) | Creation / move time that a user-mode tool cannot set directly; name kept for deleted files | The other names of a file with hard links are in `OtherPaths`; updated only at some events (rename, move) |
 | `$J` (UsnJrnl 1..6) | Sequence of creates, renames, deletes, stream and attribute changes with exact times, including for files whose MFT record was reused | Retention window (hours to weeks); no process, user or content; reasons merge |
 | Event logs | Who and which process | Often cleared, missing or not logging file operations |
 
