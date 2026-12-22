@@ -19,6 +19,7 @@ Open work, roughly by priority.
   look-around regexes (a second regex engine for the 2 rules that use them);
   a compiled rules cache to load in under 50 ms; built-in-log variants for
   more categories (`image_load`, `file_event` via Security 4663).
+- `ioc`: match the evidence against your own IOC list; Unicode domains.
 - `stats`: `$J` first/last time and USN discontinuities (journal reset,
   FH-FS-031); time bucketing for burst detection.
 - Per-file grouping (`EntryNumber` + `SequenceNumber`).

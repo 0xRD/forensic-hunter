@@ -1901,3 +1901,153 @@ fn sigma_without_rules_is_a_usage_error() {
     ]);
     assert_eq!(o.status.code(), Some(2));
 }
+
+#[test]
+fn ioc_lists_values_with_their_events() {
+    let v = lines(&ok(&[
+        "ioc",
+        "-q",
+        &fx("Security.evtx"),
+        "-T",
+        "ip",
+        "-n",
+        "0",
+    ]));
+    let s = summary(&v);
+    assert_eq!(s["cmd"], "ioc");
+    assert_eq!(s["truncated"], false);
+    assert_eq!(s["shown"].as_u64().unwrap() as usize, v.len() - 1);
+    let ip = v.iter().find(|i| i["ioc"] == "203.0.113.50").unwrap();
+    // The count is the number of events a search finds.
+    let hits = lines(&ok(&[
+        "search",
+        "-q",
+        &fx("Security.evtx"),
+        "-r",
+        r"(^|[^\d.])203\.0\.113\.50($|[^\d.])",
+        "-n",
+        "0",
+    ]));
+    assert_eq!(ip["n"], summary(&hits)["matches"]);
+    assert_eq!(ip["first"], summary(&hits)["first"]);
+    assert_eq!(ip["last"], summary(&hits)["last"]);
+    assert_eq!(ip["ids"][0], hits[0]["id"]);
+    assert_eq!(ip["type"], "IPv4");
+    assert_eq!(ip["f"], serde_json::json!(["IpAddress"]));
+    // Written `::ffff:10.10.1.54` by Kerberos events: the same address.
+    assert!(v.iter().any(|i| i["ioc"] == "10.10.1.54"
+        && i["internal"] == "private address"
+        && i["type"] == "IPv4"));
+    // `FileVersion` and `KeyLength` values are not addresses.
+    assert!(v.iter().all(|i| i["ioc"] != "10.0.19041.1"));
+}
+
+#[test]
+fn ioc_reads_every_artifact() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+    let p = |d: &str| root.join(d).display().to_string();
+    let v = lines(&ok(&[
+        "ioc",
+        "-q",
+        &fx("PowerShell.evtx"),
+        &p("ntfs/WS-07"),
+        &p("mail/WS-07"),
+        "-F",
+        "jsonl",
+    ]));
+    let get = |x: &str| {
+        v.iter()
+            .find(|i| i["value"] == x)
+            .unwrap_or_else(|| panic!("{x} is listed"))
+    };
+    // A script block and the download origin of a file.
+    let url = get("http://198.51.100.7/a.ps1");
+    assert_eq!(url["type"], "URL");
+    assert_eq!(
+        url["fields"],
+        serde_json::json!(["ScriptBlockText", "ZoneIdContents"])
+    );
+    assert_eq!(
+        get("http://198.51.100.7:9000/MemberCard.tiff.exe")["fields"],
+        serde_json::json!(["Body", "Urls"])
+    );
+    // An attachment.
+    let hash = get("93a6015a3874a774dd59fdd5db19414b301525381eb5ddcc265cdcc68bb9d350");
+    assert_eq!(hash["type"], "SHA256");
+    assert!(hash["internal"].is_null());
+}
+
+#[test]
+fn ioc_options() {
+    let all = fx("");
+    let one = ok(&["ioc", "-q", &all, "-F", "jsonl", "-t", "1"]);
+    let four = ok(&["ioc", "-q", &all, "-F", "jsonl", "-t", "4"]);
+    assert_eq!(one, four, "output must not depend on --threads");
+    let v = lines(&one);
+    assert!(v.iter().any(|i| !i["internal"].is_null()));
+
+    let public = lines(&ok(&["iocs", "-q", &all, "--public", "-F", "jsonl"]));
+    assert!(!public.is_empty() && public.iter().all(|i| i["internal"].is_null()));
+
+    // The cap is per type, and said.
+    let capped = lines(&ok(&["ioc", "-q", &all, "-n", "2"]));
+    let s = summary(&capped);
+    assert_eq!(s["truncated"], true);
+    for (kind, n) in s["by_type"].as_object().unwrap() {
+        let shown = capped.iter().filter(|i| i["type"] == *kind).count() as u64;
+        assert_eq!(shown, n["n"].as_u64().unwrap().min(2), "{kind}");
+    }
+
+    let rare = lines(&ok(&[
+        "ioc", "-q", &all, "-T", "ipv4", "--sort", "rare", "-F", "jsonl",
+    ]));
+    assert!(
+        rare.windows(2)
+            .filter(|w| w[0]["internal"].is_null() == w[1]["internal"].is_null())
+            .all(|w| w[0]["events"].as_u64() <= w[1]["events"].as_u64())
+    );
+
+    // Filters apply before the extraction.
+    let f = lines(&ok(&[
+        "ioc", "-q", &all, "-c", "sysmon", "-e", "3", "-F", "jsonl",
+    ]));
+    assert!(!f.is_empty());
+    assert!(
+        f.iter()
+            .all(|i| i["fields"].as_array().unwrap().iter().all(|x| {
+                [
+                    "SourceIp",
+                    "DestinationIp",
+                    "SourceHostname",
+                    "DestinationHostname",
+                ]
+                .contains(&x.as_str().unwrap())
+            }))
+    );
+
+    let csv = ok(&["ioc", "-q", &all, "-T", "url", "--defang", "-F", "csv"]);
+    let mut rows = csv.lines();
+    assert_eq!(
+        rows.next(),
+        Some("Type,Value,Events,FirstSeen,LastSeen,Internal,Hosts,Fields,ForhuntIds")
+    );
+    assert!(
+        rows.next()
+            .unwrap()
+            .starts_with("URL,hxxp://198[.]51[.]100[.]7/a.ps1,"),
+        "{csv}"
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let copy = dir.path().join("Security.evtx");
+    std::fs::copy(fx("Security.evtx"), &copy).unwrap();
+    let out = dir.path().join("iocs.csv");
+    let o = forhunt(&[
+        "ioc",
+        dir.path().to_str().unwrap(),
+        "-o",
+        out.to_str().unwrap(),
+    ]);
+    assert_eq!(o.status.code(), Some(2), "never writes into the evidence");
+    assert!(!out.exists());
+}

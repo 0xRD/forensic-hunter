@@ -34,6 +34,10 @@ pub enum Cmd {
     /// Run Sigma / Hayabusa detection rules over the evidence (built in:
     /// no Hayabusa binary needed).
     Sigma(SigmaArgs),
+    /// List the indicators of compromise in the evidence: IP addresses,
+    /// domains, URLs, file hashes and e-mail addresses, with their events.
+    #[command(visible_alias = "iocs")]
+    Ioc(IocArgs),
     /// Sweep every detection checklist in one pass: log source coverage,
     /// query hits, and a pre-filled checklist-status file for review.
     Checklist(ChecklistArgs),
@@ -341,6 +345,69 @@ pub struct SigmaArgs {
     pub group: bool,
     #[arg(long, default_value_t = 256, value_name = "N")]
     pub max_value_len: usize,
+    #[arg(long, short = 'o', default_value = "-")]
+    pub output: String,
+    #[command(flatten)]
+    pub common: Common,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum, PartialEq, Eq)]
+pub enum IocType {
+    /// IPv4 and IPv6.
+    Ip,
+    Ipv4,
+    Ipv6,
+    Domain,
+    Url,
+    /// MD5, SHA-1 and SHA-256.
+    Hash,
+    Md5,
+    Sha1,
+    Sha256,
+    Email,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum, PartialEq, Eq)]
+pub enum IocSort {
+    /// Most events first.
+    Count,
+    /// Fewest events first.
+    Rare,
+    /// First seen first.
+    First,
+}
+
+#[derive(Args, Debug)]
+pub struct IocArgs {
+    /// Evidence: files, directories (recursive) or globs.
+    #[arg(required = true, value_name = "PATHS")]
+    pub paths: Vec<String>,
+    #[command(flatten)]
+    pub filter: FilterArgs,
+    /// Only these types. Repeatable or comma-separated.
+    #[arg(
+        long = "type",
+        short = 'T',
+        value_enum,
+        value_delimiter = ',',
+        value_name = "TYPES"
+    )]
+    pub types: Vec<IocType>,
+    /// Leave out internal ones: private and reserved addresses, internal
+    /// names, and the domains of the computers in the evidence.
+    #[arg(long)]
+    pub public: bool,
+    /// Write values defanged (`1[.]1[.]1[.]1`, `hxxps://evil[.]com/a`).
+    #[arg(long)]
+    pub defang: bool,
+    /// Order within a type; public ones always come before internal ones.
+    #[arg(long, value_enum, default_value_t = IocSort::Count)]
+    pub sort: IocSort,
+    /// Maximum written per type (default: 25 for `llm`, unlimited otherwise; 0 = unlimited).
+    #[arg(long, short = 'n')]
+    pub limit: Option<usize>,
+    #[arg(long, short = 'F', value_enum, default_value_t = OutFormat::Llm)]
+    pub format: OutFormat,
     #[arg(long, short = 'o', default_value = "-")]
     pub output: String,
     #[command(flatten)]

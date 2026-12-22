@@ -59,6 +59,9 @@ rows. Explicitly mark gaps in the chain and alternative explanations.
 
 ## 6. Indicators of compromise
 
+Start from `forhunt ioc <evidence> --defang` (values, first / last seen, event
+ids) and keep only those a finding rests on, with the context that says why.
+
 | Type | Value | First seen (UTC) | Last seen (UTC) | Context | Event refs |
 |---|---|---|---|---|---|
 | IP | | | | | |
