@@ -683,7 +683,8 @@ checks:
     condition: selection and not filter_no_cert
   forhunt:
   - forhunt search <paths> --channel Security --event-id 4768 --regex CertThumbprint='.+' --format llm
-  - forhunt search <paths> --channel System --event-id 39,41 --format llm
+  - forhunt search <paths> --channel System --event-id 39,41 --regex 'Provider=Kerberos-Key-Distribution-Center|^kdcsvc$'
+    --format llm
   pivots:
   - CertSerialNumber / CertIssuerName -> match against the CA's 4887 SerialNumber (FH-AD-011) for the
     issuing request

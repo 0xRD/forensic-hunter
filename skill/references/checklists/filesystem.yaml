@@ -956,7 +956,7 @@ checks:
       condition: selection
     forhunt:
       - forhunt search <paths> --channel MFT --event-id 16 --field Usn=0 --regex 'Path=^\.\\(users|windows\\temp|programdata)\\.*\.(exe|dll|ps1|bat|zip|7z|rar)$' --limit 50 --format llm
-      - forhunt search <paths> --channel UsnJrnl --regex 'FileName=^fsutil\.exe-[0-9a-f]{8}\.pf$' --format llm
+      - forhunt search <paths> --channel UsnJrnl --event-id 1-6 --regex 'FileName=^fsutil\.exe-[0-9a-f]{8}\.pf$' --format llm
     pivots:
       - "forhunt stats on the $J: if its first record is days or weeks after the oldest activity visible in the $MFT (Created0x10 of recent files) or after the last logon in the event logs, the journal started late or was reset"
       - "Deleting the journal sets the USN of every file to zero before removing it (Microsoft docs), so recently created files with Usn 0 and a creation time older than the first journal record point to a reset; compare with files that do carry a Usn"

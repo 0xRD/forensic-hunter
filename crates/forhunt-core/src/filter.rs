@@ -73,7 +73,7 @@ impl FieldCond {
         let v = ev.get_ci(&self.name);
         match (&self.op, v) {
             (FieldOp::Eq(want), Some(v)) => value_eq(&v, want),
-            (FieldOp::Eq(want), None) => want.is_empty(),
+            (FieldOp::Eq(want), None) => want.trim().is_empty(),
             (FieldOp::Ne(want), Some(v)) => !value_eq(&v, want),
             (FieldOp::Ne(_), None) => true,
             (FieldOp::Contains(n), Some(v)) => value_contains(&v, n),
@@ -117,9 +117,10 @@ fn num_eq(have: &str, want: &str) -> bool {
 /// and decimal, GUIDs with or without braces (`{42e0bcd9-...}`, as Windows
 /// shows them), timestamps at microsecond precision (Windows shows 7 digits).
 /// A multi-line value also equals its `llm` rendering (whitespace runs as
-/// one space).
+/// one space), and blanks at either end do not count: Windows pads some
+/// values (`LogonProcessName` is `NtLmSsp ` with a space).
 fn value_eq(have: &str, want: &str) -> bool {
-    eq_ci(have, want)
+    eq_ci(have.trim(), want.trim())
         || num_eq(have, want)
         || guid_eq(have, want)
         || time_eq(have, want)
@@ -354,7 +355,9 @@ impl Filter {
 
     pub fn time(mut self, since: Option<Ts>, until: Option<Ts>) -> Self {
         self.since = since;
-        self.until = until;
+        // Times are shown to the microsecond, events hold a tenth of one:
+        // a time copied from an event includes that event.
+        self.until = until.map(|u| Ts(u.0.div_euclid(10) * 10 + 9));
         self
     }
 
@@ -416,19 +419,21 @@ impl Filter {
     }
 
     /// True if every field a positive condition reads (`Name=value`,
-    /// `Name~text`, `Name=regex`) exists in `ev`. Otherwise the event cannot
-    /// tell a match from a miss (e.g. 4688 without command-line auditing).
+    /// `Name~text`, `Name=regex`) has a value in `ev`. Otherwise the event
+    /// cannot tell a match from a miss: 4688 without command-line auditing
+    /// has no `CommandLine`, or an empty one on recent Windows. `-` is what
+    /// Windows writes for "none", so it is a value.
     pub fn fields_present(&self, ev: &EventView<'_>) -> bool {
+        let filled = |name: &str| ev.get_ci(name).is_some_and(|v| !v.trim().is_empty());
         self.fields.iter().all(|f| match &f.op {
-            FieldOp::Eq(v) if v.is_empty() => true,
-            FieldOp::Eq(_) | FieldOp::Contains(_) | FieldOp::Cmp(..) => {
-                ev.get_ci(&f.name).is_some()
-            }
+            FieldOp::Eq(v) if v.trim().is_empty() => true,
+            FieldOp::Eq(_) | FieldOp::Contains(_) | FieldOp::Cmp(..) => filled(&f.name),
             FieldOp::Ne(_) | FieldOp::NotContains(_) => true,
-        }) && self
-            .regexes
-            .iter()
-            .all(|r| r.field.as_ref().is_none_or(|n| ev.get_ci(n).is_some()))
+        }) && self.regexes.iter().all(|r| {
+            r.field
+                .as_ref()
+                .is_none_or(|n| r.re.is_match("") || filled(n))
+        })
     }
 
     /// True if `ev` is in this filter's log source: its event ids, channels,
@@ -539,6 +544,9 @@ pub fn parse_event_ids(specs: &[String]) -> anyhow::Result<Vec<u32>> {
                 );
             }
         }
+    }
+    if out.is_empty() && !specs.is_empty() {
+        anyhow::bail!("--event-id is empty");
     }
     Ok(out)
 }
@@ -769,5 +777,43 @@ mod tests {
             vec![4624, 4625, 1, 2, 3]
         );
         assert!(parse_event_ids(&["x".into()]).is_err());
+        // An unset shell variable must not widen the search to everything.
+        assert!(parse_event_ids(&["".into()]).is_err());
+        assert!(parse_event_ids(&[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn until_includes_the_microsecond_shown() {
+        let mut e = ev();
+        e.ts = Ts(Ts::parse("2024-01-01T10:00:00.123456Z").unwrap().0 + 7);
+        let shown = Ts::parse("2024-01-01T10:00:00.123456Z");
+        assert!(Filter::new().time(shown, shown).matches(&e));
+        assert!(Filter::new().time(None, shown).want_time(e.ts));
+        let before = Ts::parse("2024-01-01T10:00:00.123455Z");
+        assert!(!Filter::new().time(None, before).matches(&e));
+    }
+
+    #[test]
+    fn blank_values_are_not_coverage_and_padding_does_not_count() {
+        let mut e = ev();
+        for (n, v) in [
+            ("LogonProcessName", "NtLmSsp "),
+            ("ParentCommandLine", ""),
+            ("IpAddress", "-"),
+        ] {
+            e.fields.push(Field {
+                name: n.into(),
+                value: Val::Str(Cow::Borrowed(v)),
+            });
+        }
+        let f = |s: &str| Filter::new().fields(vec![FieldCond::parse(s).unwrap()]);
+        assert!(f("LogonProcessName=NtLmSsp").matches(&e));
+        assert!(!f("LogonProcessName!=NtLmSsp").matches(&e));
+        assert!(!f("ParentCommandLine~-enc").fields_present(&e));
+        assert!(f("ParentCommandLine=").fields_present(&e));
+        assert!(f("IpAddress=10.0.0.1").fields_present(&e));
+        let r = |s: &str| Filter::new().regexes(vec![RegexCond::parse(s).unwrap()]);
+        assert!(!r("ParentCommandLine=.+").fields_present(&e));
+        assert!(r("ParentCommandLine=^$").fields_present(&e));
     }
 }

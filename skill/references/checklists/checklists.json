@@ -358,7 +358,7 @@
    ],
    "forhunt": [
     "forhunt search <paths> --channel Microsoft-Windows-Sysmon/Operational --event-id 1 --field CommandLine~-enc --format llm",
-    "forhunt search <paths> --channel Microsoft-Windows-Sysmon/Operational --event-id 1 --regex CommandLine='(?i)\\s-e(nc|nco|ncodedcommand)?\\s+[A-Za-z0-9+/=]{20,}' --format llm"
+    "forhunt search <paths> --channel Microsoft-Windows-Sysmon/Operational --event-id 1 --regex CommandLine='\\s[-/]e(c|n[a-z]*)?\\s+.?[A-Za-z0-9+/=]{20,}' --format llm"
    ],
    "severity": "medium",
    "verified": false,
@@ -375,7 +375,8 @@
     4688
    ],
    "forhunt": [
-    "forhunt search <paths> --channel Security --event-id 4688 --field NewProcessName~powershell --field CommandLine~-enc --format llm"
+    "forhunt search <paths> --channel Security --event-id 4688 --field NewProcessName~powershell --field CommandLine~-enc --format llm",
+    "forhunt search <paths> --channel Security --event-id 4688 --regex 'CommandLine=\\s[-/]e(c|n[a-z]*)?\\s+.?[A-Za-z0-9+/=]{20,}' --format llm"
    ],
    "severity": "medium",
    "verified": false,
@@ -1544,7 +1545,7 @@
     5013
    ],
    "forhunt": [
-    "forhunt search <paths> --channel \"Microsoft-Windows-Windows Defender/Operational\" --event-id 5007 --field NewValue~Exclusions --format llm",
+    "forhunt search <paths> --channel \"Microsoft-Windows-Windows Defender/Operational\" --event-id 5007 --field 'New Value~Exclusions' --format llm",
     "forhunt search <paths> --channel \"Microsoft-Windows-Windows Defender/Operational\" --event-id 5007 --format llm --limit 300",
     "forhunt search <paths> --channel \"Microsoft-Windows-Windows Defender/Operational\" --event-id 5013 --format llm"
    ],
@@ -1680,6 +1681,7 @@
    ],
    "forhunt": [
     "forhunt search <paths> --channel \"Microsoft-Windows-Windows Firewall With Advanced Security/Firewall\" --event-id 2004,2071,2097 --format llm",
+    "forhunt search <paths> --channel \"Microsoft-Windows-Windows Firewall With Advanced Security/Firewall\" --event-id 2005 --format llm",
     "forhunt search <paths> --channel \"Microsoft-Windows-Windows Firewall With Advanced Security/Firewall\" --event-id 2033,2059,2032,2060 --format llm",
     "forhunt search <paths> --channel \"Microsoft-Windows-Windows Firewall With Advanced Security/Firewall\" --event-id 2006,2052 --format llm"
    ],
@@ -1817,7 +1819,8 @@
    "forhunt": [
     "forhunt stats <paths> --format llm",
     "forhunt timeline <paths> --since 2024-05-01T10:00:00Z --until 2024-05-01T12:00:00Z --format llm",
-    "forhunt search <paths> --channel Security --event-id 1102,104,1100 --format llm"
+    "forhunt search <paths> --channel Security --event-id 1102,1100,4616 --format llm",
+    "forhunt search <paths> --channel System --event-id 104 --format llm"
    ],
    "severity": "medium",
    "verified": false,
@@ -2108,6 +2111,7 @@
     4740
    ],
    "forhunt": [
+    "forhunt search <paths> --channel Security --event-id 4625 --field Status=0xC0000234 --format llm",
     "forhunt search <paths> --channel Security --event-id 4625 --field SubStatus=0xC0000234 --format llm",
     "forhunt search <paths> --channel Security --event-id 4740 --format llm"
    ],
@@ -2751,7 +2755,9 @@
    ],
    "forhunt": [
     "forhunt search <paths> --channel Security --event-id 5156 --field DestPort=5985 --format llm",
-    "forhunt search <paths> --channel Security --event-id 5156 --field DestPort=5986 --format llm"
+    "forhunt search <paths> --channel Security --event-id 5156 --field DestPort=5986 --format llm",
+    "forhunt search <paths> --channel Security --event-id 5156 --field SourcePort=5985 --format llm",
+    "forhunt search <paths> --channel Security --event-id 5156 --field SourcePort=5986 --format llm"
    ],
    "severity": "low",
    "verified": true,
@@ -3577,7 +3583,7 @@
    ],
    "forhunt": [
     "forhunt search <paths> --channel Security --event-id 4768 --regex CertThumbprint='.+' --format llm",
-    "forhunt search <paths> --channel System --event-id 39,41 --format llm"
+    "forhunt search <paths> --channel System --event-id 39,41 --regex 'Provider=Kerberos-Key-Distribution-Center|^kdcsvc$' --format llm"
    ],
    "severity": "medium",
    "verified": false,
@@ -4361,7 +4367,7 @@
     5001
    ],
    "forhunt": [
-    "forhunt search <paths> --channel \"Microsoft-Windows-Windows Defender/Operational\" --event-id 5001,5010,5012,5013,5007 --format llm"
+    "forhunt search <paths> --channel \"Microsoft-Windows-Windows Defender/Operational\" --event-id 5001,5010,5012 --format llm"
    ],
    "severity": "high",
    "verified": false,
@@ -4395,7 +4401,7 @@
     1013
    ],
    "forhunt": [
-    "forhunt search <paths> --channel \"Microsoft-Windows-Windows Defender/Operational\" --event-id 1013,1116,1117,1118,1119 --format llm"
+    "forhunt search <paths> --channel \"Microsoft-Windows-Windows Defender/Operational\" --event-id 1013 --format llm"
    ],
    "severity": "medium",
    "verified": false,
@@ -5171,7 +5177,7 @@
    ],
    "forhunt": [
     "forhunt search <paths> --channel MFT --event-id 16 --field Usn=0 --regex 'Path=^\\.\\\\(users|windows\\\\temp|programdata)\\\\.*\\.(exe|dll|ps1|bat|zip|7z|rar)$' --limit 50 --format llm",
-    "forhunt search <paths> --channel UsnJrnl --regex 'FileName=^fsutil\\.exe-[0-9a-f]{8}\\.pf$' --format llm"
+    "forhunt search <paths> --channel UsnJrnl --event-id 1-6 --regex 'FileName=^fsutil\\.exe-[0-9a-f]{8}\\.pf$' --format llm"
    ],
    "severity": "high",
    "verified": false,
@@ -6060,7 +6066,7 @@
     1
    ],
    "forhunt": [
-    "forhunt search <paths> -c Mail -e 1 --regex 'Urls=\\.(exe|scr|com|pif|bat|cmd|ps1|vbs|js|jse|hta|msi|lnk|iso|img)(\\?|\\s|$)' --format llm"
+    "forhunt search <paths> -c Mail -e 1 --regex 'Urls=//[^/\\s]+/([^?#\\s]*\\.com|\\S*\\.(exe|scr|pif|bat|cmd|ps1|vbs|js|jse|hta|msi|lnk|iso|img))([?#&\\s]|$)' --format llm"
    ],
    "severity": "high",
    "verified": false,

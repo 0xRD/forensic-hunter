@@ -536,8 +536,11 @@ checks:
   forhunt:
   - forhunt search <paths> --channel Security --event-id 5156 --field DestPort=5985 --format llm
   - forhunt search <paths> --channel Security --event-id 5156 --field DestPort=5986 --format llm
+  - forhunt search <paths> --channel Security --event-id 5156 --field SourcePort=5985 --format llm
+  - forhunt search <paths> --channel Security --event-id 5156 --field SourcePort=5986 --format llm
   pivots:
-  - SourceAddress gives the connecting host; compare with 4624 type 3 and WinRM/Operational
+  - On an inbound connection SourcePort is the port of the listening service and DestAddress the remote
+    host, as in FH-RMT-006; read Direction, then compare with 4624 type 3 and WinRM/Operational
   false_positives:
   - Any legitimate WinRM client; also the host connecting to itself via loopback
   severity: low

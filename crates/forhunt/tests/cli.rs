@@ -1075,6 +1075,74 @@ fn checklist_window_and_absent_events() {
     assert_eq!(status(&rows, "FH-PF-026"), "NO_HIT");
 }
 
+/// A checklist never says "nothing" about what it did not read.
+#[test]
+fn checklist_says_what_it_could_not_read() {
+    let checks = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../skill/references/checklists/checklists.json");
+    let checks = checks.display().to_string();
+    let d = tempfile::tempdir().unwrap();
+    let log = d.path().join("System.evtx");
+    let mut b = std::fs::read(fx("System.evtx")).unwrap();
+    let dir = d.path().display().to_string();
+    let row = |id: &str, extra: &[&str]| -> Value {
+        let mut a = vec!["checklist", "-q", "-k", &checks, "-F", "json", &dir];
+        a.extend_from_slice(extra);
+        let v: Value = serde_json::from_str(&ok(&a)).unwrap();
+        let rows = v.as_array().unwrap();
+        rows.iter().find(|r| r["id"] == id).unwrap().clone()
+    };
+    std::fs::write(&log, &b).unwrap();
+    // Neither 1102 nor 104 seen, but the Security log is not there either.
+    assert_eq!(row("FH-DEF-001", &[])["status"], "LOG_SOURCE_MISSING");
+    assert_ne!(row("FH-IMP-009", &[])["status"], "NO_HIT");
+    let clean = row("FH-DEF-002", &[]);
+    assert!(clean.get("partial_source").is_none());
+    // The log starts long after the asked window.
+    let old = row("FH-DEF-002", &["--until", "2001-01-01"]);
+    assert_eq!(old["status"], "LOG_SOURCE_MISSING", "{old}");
+    // Damage is told, even with -q and in each check that reads the log.
+    let end = b.len() - 200;
+    let mid = 4096 + 512 + 600;
+    b[mid..mid + 400].fill(0xff);
+    b[end..].fill(0xff);
+    std::fs::write(&log, &b).unwrap();
+    let hurt = row("FH-DEF-002", &[]);
+    assert!(
+        hurt["partial_source"][0]
+            .as_str()
+            .unwrap()
+            .ends_with("System.evtx")
+    );
+    let md = ok(&["checklist", "-q", "-k", &checks, &dir]);
+    assert!(md.contains("1 damaged files"), "{md}");
+    let line = md.lines().find(|l| l.starts_with("| FH-DEF-002 ")).unwrap();
+    assert!(!line.contains("| NO_HIT |") || line.contains("PARTIAL SOURCE"));
+}
+
+#[test]
+fn empty_filters_and_unknown_tactics_are_refused() {
+    let f = fx("Security.evtx");
+    let checks = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../skill/references/checklists/checklists.json");
+    let checks = checks.display().to_string();
+    let runs: [&[&str]; 5] = [
+        &["search", &f, "-e", ""],
+        &["search", &f, "-c", ""],
+        &["search", &f, "--computer", ""],
+        &["stats", &f, "--computer", " "],
+        &["checklist", &f, "-k", &checks, "--tactic", "credentials"],
+    ];
+    for a in runs {
+        let o = Command::new(env!("CARGO_BIN_EXE_forhunt"))
+            .args(a)
+            .output()
+            .unwrap();
+        assert!(!o.status.success(), "{a:?}");
+        assert!(o.stdout.is_empty(), "{a:?}");
+    }
+}
+
 #[test]
 fn short_field_name_in_a_filter_warns() {
     let o = Command::new(env!("CARGO_BIN_EXE_forhunt"))

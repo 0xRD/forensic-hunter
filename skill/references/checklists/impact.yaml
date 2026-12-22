@@ -247,7 +247,7 @@ checks:
       EventID: 5001
     condition: selection
   forhunt:
-  - forhunt search <paths> --channel "Microsoft-Windows-Windows Defender/Operational" --event-id 5001,5010,5012,5013,5007
+  - forhunt search <paths> --channel "Microsoft-Windows-Windows Defender/Operational" --event-id 5001,5010,5012
     --format llm
   pivots:
   - 'The event does not record who did it: look at Sysmon 13 on HKLM\SOFTWARE\Policies\Microsoft\Windows
@@ -326,8 +326,7 @@ checks:
       EventID: 1013
     condition: selection
   forhunt:
-  - forhunt search <paths> --channel "Microsoft-Windows-Windows Defender/Operational" --event-id 1013,1116,1117,1118,1119
-    --format llm
+  - forhunt search <paths> --channel "Microsoft-Windows-Windows Defender/Operational" --event-id 1013 --format llm
   pivots:
   - Detections (1116/1117) just before the deletion show what the actor wanted hidden
   false_positives:

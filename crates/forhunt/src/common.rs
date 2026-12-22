@@ -121,6 +121,7 @@ impl Ctx {
             sources: o.sources,
             failed: o.failed,
             bytes: o.bytes,
+            warnings: o.warnings,
         })
     }
 
@@ -152,6 +153,15 @@ impl Ctx {
             .iter()
             .map(|s| RegexCond::parse(s))
             .collect::<anyhow::Result<_>>()?;
+        // `--computer "$HOST"` with `HOST` unset must not search every host.
+        for (flag, list) in [("channel", &f.channel), ("computer", &f.computer)] {
+            if list
+                .iter()
+                .any(|v| v.split(',').all(|p| p.trim().is_empty()))
+            {
+                return Err(fail(exit::USAGE, format!("--{flag} is empty")));
+            }
+        }
         // A short name matches nothing, and `!~` is then true on every event.
         let names = fields
             .iter()
@@ -197,6 +207,8 @@ pub struct Inputs {
     pub sources: Vec<Arc<dyn Source>>,
     pub failed: usize,
     pub bytes: u64,
+    /// What went wrong while opening, already sent to stderr (unless `-q`).
+    pub warnings: Vec<String>,
 }
 
 /// Totals over a run, updated from the consumer thread.
@@ -209,9 +221,13 @@ pub struct Totals {
     pub fast_units: u64,
     pub units: u64,
     pub errors: Vec<String>,
+    /// Messages left out of `errors`.
+    pub more_errors: u64,
 }
 
 impl Totals {
+    const MAX_ERRORS: usize = 20;
+
     pub fn add(&mut self, path: &Path, rep: &UnitReport) {
         self.records += rep.records;
         self.bad_records += rep.bad_records;
@@ -223,8 +239,10 @@ impl Totals {
             self.fast_units += 1;
         }
         for e in &rep.errors {
-            if self.errors.len() < 20 {
+            if self.errors.len() < Self::MAX_ERRORS {
                 self.errors.push(format!("{}: {e}", path.display()));
+            } else {
+                self.more_errors += 1;
             }
         }
     }
@@ -245,6 +263,9 @@ impl Totals {
             let mut e = io::stderr().lock();
             for msg in &self.errors {
                 let _ = writeln!(e, "forhunt: corrupt: {msg}");
+            }
+            if self.more_errors > 0 {
+                let _ = writeln!(e, "forhunt: corrupt: {} more not shown", self.more_errors);
             }
             let secs = started.elapsed().as_secs_f64().max(1e-9);
             let mb = inputs.bytes as f64 / (1024.0 * 1024.0);

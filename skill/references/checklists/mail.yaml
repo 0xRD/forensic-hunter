@@ -44,10 +44,10 @@ checks:
   logic:
     selection:
       EventID: 1
-      Urls|re: \.(exe|scr|com|pif|bat|cmd|ps1|vbs|js|jse|hta|msi|lnk|iso|img)(\?|\s|$)
+      Urls|re: '//[^/\s]+/([^?#\s]*\.com|\S*\.(exe|scr|pif|bat|cmd|ps1|vbs|js|jse|hta|msi|lnk|iso|img))([?#&\s]|$)'
     condition: selection
   forhunt:
-  - forhunt search <paths> -c Mail -e 1 --regex 'Urls=\.(exe|scr|com|pif|bat|cmd|ps1|vbs|js|jse|hta|msi|lnk|iso|img)(\?|\s|$)' --format llm
+  - forhunt search <paths> -c Mail -e 1 --regex 'Urls=//[^/\s]+/([^?#\s]*\.com|\S*\.(exe|scr|pif|bat|cmd|ps1|vbs|js|jse|hta|msi|lnk|iso|img))([?#&\s]|$)' --format llm
   pivots:
   - 'The name in prefetch, BAM and $MFT: forhunt search <paths> -f ExePath~<name>'
   false_positives:
