@@ -558,7 +558,7 @@ fn non_ascii_names_and_values() {
 
 /// hayabusa-rules copies of SigmaHQ rules (`related: derived`).
 const ORIG: &str = "title: Orig\nid: aaaa\nlevel: high\nlogsource:\n  product: windows\ndetection:\n  sel:\n    EventID: 4625\n  condition: sel\n";
-const COPY: &str = "title: Copy\nid: bbbb\nlevel: high\nrelated:\n  - id: aaaa\n    type: derived\nlogsource:\n  product: windows\ndetection:\n  sel:\n    EventID: 4625\n  condition: sel\n";
+const COPY: &str = "title: Copy\nid: bbbb\nlevel: high\nruletype: Sigma\nrelated:\n  - id: aaaa\n    type: derived\nlogsource:\n  product: windows\ndetection:\n  sel:\n    EventID: 4625\n  condition: sel\n";
 
 #[test]
 fn converted_copies_supersede_their_rule() {
@@ -574,7 +574,7 @@ fn converted_copies_supersede_their_rule() {
     };
     assert_eq!(ids(&load_str(&both, &opts).0), ["aaaa"]);
     // A copy below the minimum level does not take the original away.
-    let low = both.replacen("level: high\nrelated", "level: low\nrelated", 1);
+    let low = both.replacen("level: high\nruletype", "level: low\nruletype", 1);
     let opts = LoadOptions {
         min_level: 4,
         ..Default::default()
@@ -584,6 +584,72 @@ fn converted_copies_supersede_their_rule() {
     let count = ORIG.replace("condition: sel", "condition: sel | count() > 3");
     let (s, _) = load_str(&format!("{count}---\n{COPY}"), &LoadOptions::default());
     assert_eq!(ids(&s), ["bbbb"]);
+}
+
+/// SigmaHQ writes `derived` on rules inspired by another: both run.
+#[test]
+fn a_rule_derived_from_another_does_not_replace_it() {
+    let both = format!("{ORIG}---\n{}", COPY.replace("ruletype: Sigma\n", ""));
+    let (s, _) = load_str(&both, &LoadOptions::default());
+    assert_eq!(s.len(), 2);
+}
+
+#[test]
+fn guids_with_braces_match_bare_values() {
+    let g = "0ACE3E8B-7F2E-4B2C-9C5D-0123456789AB";
+    let e = ev(PROC, 1, &[("LogonGuid", g)]);
+    for d in [
+        format!("LogonGuid: '{{{g}}}'"),
+        format!("LogonGuid|contains: '{{{}'", &g[..14]),
+        format!(
+            "LogonGuid:\n      - 'x'\n      - '{{{}}}'",
+            g.to_lowercase()
+        ),
+    ] {
+        let s = rule(&format!("  sel:\n    {d}\n  condition: sel\n"));
+        assert!(hit(&s, &e), "{d}");
+        assert!(!hit(&s, &ev(PROC, 1, &[("LogonGuid", "-")])));
+    }
+}
+
+#[test]
+fn all_keywords_must_be_there() {
+    let s = rule("  sel:\n    '|all':\n      - 'Invoke-'\n      - 'Mimikatz'\n  condition: sel\n");
+    assert!(hit(
+        &s,
+        &ev(PROC, 1, &[("a", "x invoke-y"), ("b", "MIMIKATZ")])
+    ));
+    assert!(!hit(&s, &ev(PROC, 1, &[("a", "invoke-y")])));
+    let s = rule(
+        "  sel:\n    '|contains':\n      - 'aaa'\n      - 'bbb'\n    EventID: 1\n  condition: sel\n",
+    );
+    assert!(hit(&s, &ev(PROC, 1, &[("a", "xbbbx")])));
+    assert!(!hit(&s, &ev(PROC, 2, &[("a", "xbbbx")])));
+}
+
+/// Registry rules are written for Sysmon 13; 4657 splits key and value.
+#[test]
+fn registry_rules_read_security_4657() {
+    let text = "title: T\nid: a\nlevel: high\nlogsource:\n  product: windows\n  category: registry_set\ndetection:\n  sel:\n    TargetObject|endswith: '\\CurrentControlSet\\Control\\SecurityProviders\\WDigest\\UseLogonCredential'\n    Details: 'DWORD (0x00000001)'\n  condition: sel\n";
+    let (s, _) = load_str(text, &LoadOptions::default());
+    let e = |v: &str| {
+        ev(
+            "Security",
+            4657,
+            &[
+                (
+                    "ObjectName",
+                    "\\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\SecurityProviders\\WDigest",
+                ),
+                ("ObjectValueName", "UseLogonCredential"),
+                ("OperationType", "%%1905"),
+                ("NewValueType", "%%1876"),
+                ("NewValue", v),
+            ],
+        )
+    };
+    assert!(hit(&s, &e("1")));
+    assert!(!hit(&s, &e("0")));
 }
 
 #[test]

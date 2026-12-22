@@ -125,8 +125,7 @@ impl MailSource {
         let mut warnings = Vec::new();
         if store.bad_pages > 0 {
             warnings.push(format!(
-                "{}: {} unreadable index pages, some items are missing",
-                path.display(),
+                "{} unreadable index pages, some items are missing",
                 store.bad_pages
             ));
         }

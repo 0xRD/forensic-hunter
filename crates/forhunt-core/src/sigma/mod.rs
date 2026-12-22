@@ -486,6 +486,8 @@ impl Matcher<'_> {
     /// Must give the same rules as [`Matcher::matches`] (checked in tests).
     #[doc(hidden)]
     pub fn matches_ungated(&mut self, ev: &EventView<'_>, out: &mut Vec<u32>) {
+        let twin = logsource::registry_view(ev);
+        let ev = twin.as_ref().unwrap_or(ev);
         let e = eval::Ev::new(ev, self.set.names);
         for r in self.set.candidates(&ev.channel, ev.event_id) {
             let rule = &self.set.rules[r as usize];
@@ -499,6 +501,8 @@ impl Matcher<'_> {
 
     /// Appends the rules matching `ev` to `out` (ascending rule index).
     pub fn matches(&mut self, ev: &EventView<'_>, out: &mut Vec<u32>) {
+        let twin = logsource::registry_view(ev);
+        let ev = twin.as_ref().unwrap_or(ev);
         // Borrowed from the local cache (no shared refcount touched per event).
         let Matcher {
             set,

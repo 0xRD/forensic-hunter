@@ -344,9 +344,10 @@ pub struct SigmaArgs {
     pub computer: Vec<String>,
     #[arg(long, short = 'F', value_enum, default_value_t = SigmaFormat::Llm)]
     pub format: SigmaFormat,
-    /// Maximum detections written (0 = unlimited; `llm` keeps the most severe).
-    #[arg(long, short = 'n', default_value_t = 200)]
-    pub limit: usize,
+    /// Maximum detections written, the most severe kept (default: 200 for
+    /// `llm`, unlimited for `jsonl`; 0 = unlimited).
+    #[arg(long, short = 'n')]
+    pub limit: Option<usize>,
     /// One line per (rule, host) with count, first/last time and up to 5
     /// sample event ids, instead of one line per detection.
     #[arg(long, short = 'g')]

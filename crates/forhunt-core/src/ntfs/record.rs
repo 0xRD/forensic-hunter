@@ -100,6 +100,8 @@ impl<'a> FileRecord<'a> {
     }
 }
 
+// One at a time, on the stack: boxing would cost an allocation per record.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum Parsed<'a> {
     /// Never-used slot (zeros).
     Empty,

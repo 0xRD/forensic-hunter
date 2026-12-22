@@ -70,23 +70,21 @@ impl FieldCond {
     }
 
     fn matches(&self, ev: &EventView<'_>) -> bool {
-        let v = ev.get_ci(&self.name);
-        match (&self.op, v) {
-            (FieldOp::Eq(want), Some(v)) => value_eq(&v, want),
-            (FieldOp::Eq(want), None) => want.trim().is_empty(),
-            (FieldOp::Ne(want), Some(v)) => !value_eq(&v, want),
-            (FieldOp::Ne(_), None) => true,
-            (FieldOp::Contains(n), Some(v)) => value_contains(&v, n),
-            (FieldOp::Contains(_), None) => false,
-            (FieldOp::NotContains(n), Some(v)) => !value_contains(&v, n),
-            (FieldOp::NotContains(_), None) => true,
-            (FieldOp::Cmp(o, n), Some(v)) => parse_num(&v).is_some_and(|x| match *o {
-                ">" => x > *n,
-                ">=" => x >= *n,
-                "<" => x < *n,
-                _ => x <= *n,
+        let mut vs = ev.values_ci(&self.name).peekable();
+        match &self.op {
+            FieldOp::Eq(want) if vs.peek().is_none() => want.trim().is_empty(),
+            FieldOp::Eq(want) => vs.any(|v| value_eq(&v, want)),
+            FieldOp::Ne(want) => !vs.any(|v| value_eq(&v, want)),
+            FieldOp::Contains(n) => vs.any(|v| value_contains(&v, n)),
+            FieldOp::NotContains(n) => !vs.any(|v| value_contains(&v, n)),
+            FieldOp::Cmp(o, n) => vs.any(|v| {
+                parse_num(&v).is_some_and(|x| match *o {
+                    ">" => x > *n,
+                    ">=" => x >= *n,
+                    "<" => x < *n,
+                    _ => x <= *n,
+                })
             }),
-            (FieldOp::Cmp(..), None) => false,
         }
     }
 }
@@ -274,10 +272,13 @@ impl RegexCond {
 
     fn matches(&self, ev: &EventView<'_>) -> bool {
         match &self.field {
-            Some(f) => match ev.get_ci(f) {
-                Some(v) => re_match(&self.re, &v),
-                None => self.whole.as_ref().is_some_and(|w| any_value(w, ev)),
-            },
+            Some(f) => {
+                let mut vs = ev.values_ci(f).peekable();
+                match vs.peek() {
+                    Some(_) => vs.any(|v| re_match(&self.re, &v)),
+                    None => self.whole.as_ref().is_some_and(|w| any_value(w, ev)),
+                }
+            }
             None => any_value(&self.re, ev),
         }
     }
@@ -424,7 +425,7 @@ impl Filter {
     /// has no `CommandLine`, or an empty one on recent Windows. `-` is what
     /// Windows writes for "none", so it is a value.
     pub fn fields_present(&self, ev: &EventView<'_>) -> bool {
-        let filled = |name: &str| ev.get_ci(name).is_some_and(|v| !v.trim().is_empty());
+        let filled = |name: &str| ev.values_ci(name).any(|v| !v.trim().is_empty());
         self.fields.iter().all(|f| match &f.op {
             FieldOp::Eq(v) if v.trim().is_empty() => true,
             FieldOp::Eq(_) | FieldOp::Contains(_) | FieldOp::Cmp(..) => filled(&f.name),
@@ -647,6 +648,24 @@ mod tests {
         let f = |s: &str| Filter::new().fields(vec![FieldCond::parse(s).unwrap()]);
         assert!(f("EventRecordID=3166").matches(&e));
         assert!(!f("EventRecordID=1").matches(&e));
+    }
+
+    #[test]
+    fn a_payload_field_does_not_hide_the_system_one_or_its_twin() {
+        let mut e = ev();
+        for (n, v) in [("Channel", "Application"), ("Path", "a"), ("Path", "b")] {
+            e.fields.push(Field {
+                name: n.into(),
+                value: Val::Str(Cow::Borrowed(v)),
+            });
+        }
+        let f = |s: &str| Filter::new().fields(vec![FieldCond::parse(s).unwrap()]);
+        assert!(f("Channel=Application").matches(&e) && f("Channel=Security").matches(&e));
+        assert!(!f("Channel!=Security").matches(&e));
+        assert!(f("Path=a").matches(&e) && f("Path=b").matches(&e));
+        assert!(!f("Path!=b").matches(&e));
+        let r = |s: &str| Filter::new().regexes(vec![RegexCond::parse(s).unwrap()]);
+        assert!(r("Path=^b$").matches(&e));
     }
 
     #[test]

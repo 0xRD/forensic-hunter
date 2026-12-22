@@ -587,19 +587,19 @@ pub fn run(a: ChecklistArgs) -> anyhow::Result<()> {
                 "HIT?"
             } else if silence {
                 "NO_HIT"
-            } else if c.absence_is_no_hit && k.source == 0 && !too_late {
+            } else if c.absence_is_no_hit
+                && k.source == 0
+                && !too_late
+                && all_eval
+                && total.channels.span(&c.channels).is_some()
+            {
                 // One of its logs is there and silent, another is missing.
-                if total.channels.span(&c.channels).is_some() && all_eval {
-                    "REVIEW"
-                } else {
-                    "LOG_SOURCE_MISSING"
-                }
-            } else if too_late {
-                "LOG_SOURCE_MISSING"
-            } else if k.source == 0 && !covered {
-                "LOG_SOURCE_MISSING"
-            } else if any_eval && !covered && all_eval {
+                "REVIEW"
+            } else if too_late
+                || k.source == 0 && (c.absence_is_no_hit || !covered)
                 // Source events exist but none carries the tested fields.
+                || any_eval && !covered && all_eval
+            {
                 "LOG_SOURCE_MISSING"
             } else if all_eval {
                 "NO_HIT"

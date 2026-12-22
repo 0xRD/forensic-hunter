@@ -440,6 +440,45 @@ fn hayabusa_normalisation() {
     assert_eq!(v[1]["summary"]["below_min_level"], 1);
 }
 
+/// A record number is not enough: every log has a record 5.
+#[test]
+fn hayabusa_ids_are_checked_against_the_event() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("hb.jsonl");
+    let sec = fx("Security.evtx");
+    let e = lines(&ok(&["search", "-q", &sec, "-F", "jsonl", "-n", "1"]))[0].clone();
+    let (rec, eid) = (&e["record_id"], &e["event_id"]);
+    let (ts, host) = (e["timestamp"].as_str().unwrap(), &e["computer"]);
+    let line = |ts: &str, eid: &str, host: &str, lvl: &str| {
+        format!(
+            "{{\"Timestamp\":\"{ts}\",\"RuleTitle\":\"R{host}\",\"Level\":\"{lvl}\",\"Computer\":{host},\"EventID\":{eid},\"RecordID\":{rec},\"EvtxFile\":{}}}\n",
+            serde_json::to_string(&sec).unwrap()
+        )
+        .replace(&format!("R{host}"), "R")
+    };
+    let (eid, host) = (eid.to_string(), host.to_string());
+    let whole = format!("{}Z", &ts[..19]);
+    let hb = line(ts, &eid, &host, "high")
+        + &line(&whole, &eid, &host, "high")
+        + &line(ts, "9999", &host, "high")
+        + &line(ts, &eid, "\"OTHER\"", "high")
+        + &line("2031-01-01T00:00:00Z", &eid, &host, "odd");
+    std::fs::write(&p, hb).unwrap();
+    let p = p.display().to_string();
+    let v = lines(&ok(&["hayabusa", "-q", &p]));
+    let ids = v.iter().filter(|d| d["id"] == e["id"]).count();
+    assert_eq!(ids, 2, "{v:?}");
+    // An unknown level is shown, not hidden.
+    let summary = &v.last().unwrap()["summary"];
+    assert_eq!((v.len(), &summary["detections"]), (6, &Value::from(5)));
+    // Grouped and capped: says so.
+    let v = lines(&ok(&["hayabusa", "-q", &p, "-g", "-n", "1"]));
+    let summary = &v.last().unwrap()["summary"];
+    assert_eq!(summary["groups"], 3);
+    assert_eq!(summary["groups_shown"], 1);
+    assert!(summary["note"].as_str().unwrap().contains("capped"));
+}
+
 #[test]
 fn hayabusa_windows_paths_resolve_by_suffix() {
     // Hayabusa run on Windows: backslash paths that do not exist here. Two
@@ -447,12 +486,11 @@ fn hayabusa_windows_paths_resolve_by_suffix() {
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path().join("hb.jsonl");
     let dc = fx("dc01/Security.evtx");
-    let rec = lines(&ok(&["search", "-q", &dc, "-F", "jsonl", "-n", "1"]))[0]["record_id"]
-        .as_u64()
-        .unwrap();
+    let e = lines(&ok(&["search", "-q", &dc, "-F", "jsonl", "-n", "1"]))[0].clone();
+    let (rec, eid, ts) = (&e["record_id"], &e["event_id"], &e["timestamp"]);
     let line = |f: &str| {
         format!(
-            "{{\"Timestamp\":\"2024-03-11T08:00:00Z\",\"RuleTitle\":\"R\",\"Level\":\"high\",\"Computer\":\"DC01\",\"Channel\":\"Sec\",\"EventID\":4634,\"RecordID\":{rec},\"Details\":\"-\",\"EvtxFile\":{}}}\n",
+            "{{\"Timestamp\":{ts},\"RuleTitle\":\"R\",\"Level\":\"high\",\"Computer\":\"DC01\",\"Channel\":\"Sec\",\"EventID\":{eid},\"RecordID\":{rec},\"Details\":\"-\",\"EvtxFile\":{}}}\n",
             serde_json::to_string(f).unwrap()
         )
     };

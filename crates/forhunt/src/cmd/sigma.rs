@@ -6,6 +6,7 @@
 //! Detection Rule License 1.1 asks for it on messages based on matches.
 
 use std::collections::{BTreeMap, HashMap};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
@@ -357,11 +358,12 @@ pub fn run(a: SigmaArgs) -> anyhow::Result<()> {
 
     let mut out = common::output(&a.output)?;
     let mut buf = Vec::new();
-    let shown: Vec<usize> = if a.limit > 0 && dets.len() > a.limit && !a.group {
+    let limit = a.limit.unwrap_or(if full { 0 } else { 200 });
+    let shown: Vec<usize> = if limit > 0 && dets.len() > limit && !a.group {
         // Keep the most severe detections, printed in time order.
         let mut idx: Vec<usize> = (0..dets.len()).collect();
         idx.sort_by(|&i, &j| dets[j].level.cmp(&dets[i].level).then(i.cmp(&j)));
-        idx.truncate(a.limit);
+        idx.truncate(limit);
         idx.sort_unstable();
         idx
     } else {
@@ -424,8 +426,16 @@ pub fn run(a: SigmaArgs) -> anyhow::Result<()> {
         buf.extend_from_slice(b"]}\n");
         burst_lines.push((r.level, buf));
     }
+    let mut groups = None;
     if a.group {
-        write_groups(&set, &dets, a.limit, &mut buf, &write_ts, burst_lines);
+        groups = Some(write_groups(
+            &set,
+            &dets,
+            limit,
+            &mut buf,
+            &write_ts,
+            burst_lines,
+        ));
     } else {
         for (_, l) in burst_lines {
             buf.extend_from_slice(&l);
@@ -499,8 +509,14 @@ pub fn run(a: SigmaArgs) -> anyhow::Result<()> {
         buf.extend_from_slice(b",\"shown\":");
         json::u64(
             &mut buf,
-            if a.group { dets.len() } else { shown.len() } as u64,
+            groups.as_ref().map_or(shown.len() as u64, |g| g.dets),
         );
+        if let Some(g) = &groups {
+            buf.extend_from_slice(b",\"groups\":");
+            json::u64(&mut buf, g.total as u64);
+            buf.extend_from_slice(b",\"groups_shown\":");
+            json::u64(&mut buf, g.shown as u64);
+        }
         buf.extend_from_slice(b",\"rules\":");
         json::u64(
             &mut buf,
@@ -555,6 +571,13 @@ pub fn run(a: SigmaArgs) -> anyhow::Result<()> {
             buf.push(b']');
         }
         buf.push(b']');
+        if let Some(g) = groups.filter(|g| g.shown < g.total) {
+            let _ = write!(
+                buf,
+                ",\"note\":\"capped: {} of {} groups are shown, the most severe; raise --min-level or --limit\"",
+                g.shown, g.total
+            );
+        }
         if !a.group && dets.len() > shown.len() {
             buf.extend_from_slice(
                 b",\"note\":\"capped: the most severe detections are shown; use -g, raise --min-level or --limit\"",
@@ -581,6 +604,14 @@ fn write_mitre(buf: &mut Vec<u8>, m: &[String]) {
     buf.push(b']');
 }
 
+/// What a grouped output holds.
+pub(super) struct Grouped {
+    pub total: usize,
+    pub shown: usize,
+    /// Detections in the groups shown.
+    pub dets: u64,
+}
+
 /// One line per (rule, host): count, first / last time, event ids and up
 /// to 5 sample forhunt ids; most severe first, then by first occurrence.
 fn write_groups(
@@ -590,7 +621,7 @@ fn write_groups(
     buf: &mut Vec<u8>,
     write_ts: &dyn Fn(&mut Vec<u8>, Ts),
     bursts: Vec<(u8, Vec<u8>)>,
-) {
+) -> Grouped {
     let mut bursts = bursts.into_iter().peekable();
     struct G<'d> {
         rule: u32,
@@ -686,5 +717,10 @@ fn write_groups(
     }
     for (_, l) in bursts {
         buf.extend_from_slice(&l);
+    }
+    Grouped {
+        total: groups.len(),
+        shown: n,
+        dets: groups[..n].iter().map(|g| g.n).sum(),
     }
 }

@@ -12,6 +12,8 @@
 //! checked against Yamato Security's conversions of the same rules (their
 //! `hayabusa-rules/sigma` keeps the original rule id in `related`).
 
+use crate::event::{EventView, Field, Val};
+
 /// One place a log source's events are found.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Variant {
@@ -97,19 +99,80 @@ const PROC_4688: Variant = Variant {
     device_paths: &[],
 };
 
-/// Security 4657 (registry auditing): `ObjectName`, `NewValue`.
+/// Security 4657 (registry auditing), with the fields Sysmon would give
+/// ([`registry_view`]).
 const REG_4657: Variant = Variant {
     channels: SECURITY,
     eids: &[4657],
-    renames: &[
-        ("TargetObject", "ObjectName"),
-        ("Details", "NewValue"),
-        ("Image", "ProcessName"),
-    ],
+    renames: &[("Image", "ProcessName")],
     values: &[],
     extra: None,
     device_paths: &[],
 };
+
+/// A 4657 event with the `TargetObject`, `Details` and `EventType` of its
+/// Sysmon twin, which registry rules test: 4657 keeps the value name apart
+/// from the key, writes kernel paths and leaves numbers bare. `None` for
+/// other events.
+pub(super) fn registry_view<'a>(ev: &EventView<'a>) -> Option<EventView<'a>> {
+    if ev.event_id != 4657 || ev.field("TargetObject").is_some() {
+        return None;
+    }
+    let get = |n: &str| ev.field(n).map(|v| v.as_str()).unwrap_or_default();
+    let key = get("ObjectName");
+    if key.is_empty() {
+        return None;
+    }
+    let after = |p: &str| {
+        key.get(..p.len())
+            .filter(|h| h.eq_ignore_ascii_case(p))
+            .map(|_| &key[p.len()..])
+    };
+    let mut target = if let Some(r) = after("\\REGISTRY\\MACHINE\\") {
+        format!("HKLM\\{r}")
+    } else if let Some(r) = after("\\REGISTRY\\USER\\") {
+        format!("HKU\\{r}")
+    } else {
+        key.to_string()
+    };
+    // `HKLM\SYSTEM\ControlSet001\...`: Sysmon says `CurrentControlSet`.
+    let low = target.to_ascii_lowercase();
+    if let Some(p) = low.find("\\controlset0")
+        && low.as_bytes().get(p + 14).is_none_or(|b| *b == b'\\')
+        && target.is_char_boundary(p + 14)
+    {
+        target.replace_range(p..p + 14, "\\CurrentControlSet");
+    }
+    let name = get("ObjectValueName");
+    if !name.is_empty() && name != "-" {
+        target.push('\\');
+        target.push_str(name);
+    }
+    let value = get("NewValue");
+    let n = super::compile::parse_num(value).map(|n| n as u64);
+    let details = match (get("NewValueType"), n) {
+        ("%%1876", Some(n)) => format!("DWORD (0x{n:08x})"),
+        ("%%1883", Some(n)) => format!("QWORD (0x{:08x}-0x{:08x})", n >> 32, n as u32),
+        ("%%1875", _) => "Binary Data".to_string(),
+        _ => value.to_string(),
+    };
+    let kind = match get("OperationType") {
+        "%%1906" => "DeleteValue",
+        _ => "SetValue",
+    };
+    let mut out = ev.clone();
+    for (n, v) in [
+        ("TargetObject", target),
+        ("Details", details),
+        ("EventType", kind.to_string()),
+    ] {
+        out.fields.push(Field {
+            name: n.into(),
+            value: Val::Str(v.into()),
+        });
+    }
+    Some(out)
+}
 
 /// Security 5156 (Windows Filtering Platform connection allowed).
 const NET_5156: Variant = Variant {

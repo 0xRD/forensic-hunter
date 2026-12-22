@@ -219,6 +219,7 @@ impl<'e, 'v> Ev<'e, 'v> {
         match s {
             Sel::And(ts) => ts.iter().all(|t| self.test(t)),
             Sel::Or(xs) => xs.iter().any(|x| self.sel(x)),
+            Sel::All(xs) => xs.iter().all(|x| self.sel(x)),
             Sel::Keywords(ms) => {
                 (0..self.ev.fields.len()).any(|i| ms.iter().any(|m| self.value_matches(i, m)))
             }

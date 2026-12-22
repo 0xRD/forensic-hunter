@@ -98,6 +98,22 @@ impl<'a> EventView<'a> {
         {
             return Some(Cow::Borrowed(f.value.as_str()));
         }
+        self.sys_ci(name)
+    }
+
+    /// Every value `name` can mean: all the payload fields of that name (an
+    /// event may repeat one), then the `System` value. A payload field must
+    /// not hide the `System` one: a forwarded event carries a `Level` of its
+    /// own, and 104 the `Channel` that was cleared.
+    pub fn values_ci<'s>(&'s self, name: &'s str) -> impl Iterator<Item = Cow<'s, str>> {
+        self.fields
+            .iter()
+            .filter(move |f| f.name.eq_ignore_ascii_case(name))
+            .map(|f| Cow::Borrowed(f.value.as_str()))
+            .chain(std::iter::once_with(move || self.sys_ci(name)).flatten())
+    }
+
+    fn sys_ci(&self, name: &str) -> Option<Cow<'_, str>> {
         // A lone unnamed <Data> decodes as `Data`, several as `Data[1]`,
         // `Data[2]`...: `Data[1]` (the documented name) finds both.
         if name.eq_ignore_ascii_case("Data[1]")

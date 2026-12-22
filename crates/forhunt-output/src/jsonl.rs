@@ -48,15 +48,34 @@ pub fn write(w: &Writer<'_>, ev: &EventView<'_>, source: &str, out: &mut Vec<u8>
         json::str(out, source);
     }
     out.extend_from_slice(b",\"data\":{");
+    let mut seen = 0u64;
     for (i, f) in ev.fields.iter().enumerate() {
         if i > 0 {
             out.push(b',');
         }
-        json::str(out, &f.name);
+        // JSON readers keep one value of a repeated key: `Name`, `Name[2]`.
+        let bit = 1u64 << (name_hash(&f.name) & 63);
+        let twins = if seen & bit != 0 {
+            ev.fields[..i].iter().filter(|o| o.name == f.name).count()
+        } else {
+            0
+        };
+        seen |= bit;
+        if twins > 0 {
+            json::str(out, &format!("{}[{}]", f.name, twins + 1));
+        } else {
+            json::str(out, &f.name);
+        }
         out.push(b':');
         value(out, &f.value);
     }
     out.extend_from_slice(b"}}\n");
+}
+
+/// Cheap hash that tells most of the names of one event apart.
+fn name_hash(s: &str) -> u32 {
+    s.bytes()
+        .fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32))
 }
 
 pub(crate) fn value(out: &mut Vec<u8>, v: &Val<'_>) {

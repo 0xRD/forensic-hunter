@@ -116,6 +116,7 @@ pub(crate) const IP_FIELDS: &[&str] = &[
     "Address",
     "Param3",
     "ClientIP",
+    "SrcIp",
 ];
 pub(crate) const PROC_FIELDS: &[&str] = &[
     "ExePath",

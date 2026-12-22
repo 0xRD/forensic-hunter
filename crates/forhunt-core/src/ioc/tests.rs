@@ -100,6 +100,28 @@ fn domains() {
     );
 }
 
+/// In a field that holds a host, the name is one whatever its case and
+/// suffix: a miss there is a lost lead.
+#[test]
+fn hosts_by_their_field() {
+    for n in [
+        "Evil.Com",
+        "eViL.CoM",
+        "c2.Evil.Zip",
+        "evil.bmw",
+        "x.newtld",
+    ] {
+        let want = format!("Domain {}", n.to_lowercase());
+        assert_eq!(find("QueryName", n), [want], "{n}");
+    }
+    assert!(find("QueryName", "setup.exe").is_empty());
+    // Free text keeps its caution.
+    assert!(find("", "System.Net and evil.bmw and x.newtld").is_empty());
+    // Delegated, if not listed for free text: public.
+    assert_eq!(internal(Kind::Domain, "evil.bmw"), None);
+    assert!(internal(Kind::Domain, "x.newtld").is_some());
+}
+
 #[test]
 fn names_that_are_not_domains() {
     for t in [
