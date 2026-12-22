@@ -493,8 +493,12 @@ impl FirewallSource {
             // Cisco ASA: the closing line does not say who opened.
             let mut unknown = false;
             if let Some(Conn::Teardown(id)) = r.conn {
-                let openings = self.openings.get_or_init(|| Openings::read(&self.data));
-                match openings.outbound(r.get(F::Computer), id, at) {
+                // An ICMP exchange without a number: nothing to look up.
+                let outbound = (id != u64::MAX).then(|| {
+                    let openings = self.openings.get_or_init(|| Openings::read(&self.data));
+                    openings.outbound(r.get(F::Computer), id, at)
+                });
+                match outbound.flatten() {
                     Some(true) => r.swap_ends(),
                     Some(false) => {}
                     None => unknown = true,

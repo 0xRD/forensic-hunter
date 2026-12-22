@@ -107,19 +107,25 @@ fn structured_data(s: &str) -> &str {
 /// `line` is the device's, not text inside a value: a user name or a URL
 /// must not pass for a line of another firewall.
 pub(crate) fn leads(line: &str, at: usize) -> bool {
-    let body = header(line).body;
-    let from = (body.as_ptr() as usize).saturating_sub(line.as_ptr() as usize);
-    let Some(before) = line.get(from..at) else {
-        return true;
+    let plain = |before: &str| {
+        !before.contains(['"', '\''])
+            && before.bytes().filter(|c| *c == b',').count() < 4
+            && !before
+                .as_bytes()
+                .split(|c| matches!(c, b' ' | b',' | b'\t'))
+                .any(at_key)
     };
-    let b = before.as_bytes();
-    let touches = b.last().is_none_or(|c| {
+    let before = &line[..at];
+    let touches = before.bytes().next_back().is_none_or(|c| {
         matches!(c, b' ' | b'\t' | b',' | b':' | b'>' | b']' | b'-') || !c.is_ascii()
     });
+    // The header itself can hold pairs (RFC 5424 structured data).
     touches
-        && !before.contains(['"', '\''])
-        && before.bytes().filter(|c| *c == b',').count() < 4
-        && !b.split(|c| matches!(c, b' ' | b',' | b'\t')).any(at_key)
+        && (plain(before) || {
+            let body = header(line).body;
+            let from = (body.as_ptr() as usize).saturating_sub(line.as_ptr() as usize);
+            line.get(from..at).is_none_or(plain)
+        })
 }
 
 fn nil(s: &str) -> &str {
