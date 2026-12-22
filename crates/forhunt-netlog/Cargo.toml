@@ -1,0 +1,19 @@
+[package]
+name = "forhunt-netlog"
+description = "Firewall and VPN log parsers: one line in, one normalised record out"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+keywords.workspace = true
+
+# Kept free of forhunt's other crates, so that its source stays the same file
+# for file as forhunt-viewer's `fhv-netlog` (D-072).
+[dependencies]
+regex.workspace = true
+
+[lints]
+workspace = true

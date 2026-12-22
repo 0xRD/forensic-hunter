@@ -14,6 +14,7 @@ pub mod engine;
 pub mod event;
 pub mod evtx;
 pub mod filter;
+pub mod firewall;
 pub mod id;
 pub mod input;
 pub(crate) mod io;

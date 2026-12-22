@@ -1724,6 +1724,103 @@ fn checklists_state_the_forhunt_they_need() {
     assert!(v["min_forhunt"].is_string());
 }
 
+fn fw(name: &str) -> String {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/firewall")
+        .join(name)
+        .display()
+        .to_string()
+}
+
+fn fw_events(args: &[&str]) -> Vec<Value> {
+    let mut a = vec!["search", "-q", "-c", "Firewall", "-F", "jsonl"];
+    a.extend_from_slice(args);
+    lines(&ok(&a))
+}
+
+/// One vocabulary for every vendor; the device's own offset gives UTC.
+#[test]
+fn firewall_events_read_alike_across_vendors() {
+    let v = fw_events(&[&fw("HQ/fortigate.log")]);
+    assert_eq!(v.len(), 10);
+    let up = v.iter().find(|e| e["event_id"] == 20).unwrap();
+    assert_eq!(up["timestamp"], "2024-03-11T08:11:00.000000Z");
+    assert_eq!(up["computer"], "FW-HQ");
+    assert_eq!(up["data"]["User"], "jdoe");
+    assert_eq!(up["data"]["SrcIp"], "203.0.113.50");
+    assert_eq!(up["data"]["SrcScope"], "external");
+    let ids =
+        |v: &[Value]| -> Vec<u64> { v.iter().map(|e| e["event_id"].as_u64().unwrap()).collect() };
+    assert_eq!(ids(&v), [22, 22, 22, 22, 22, 20, 1, 2, 1, 21]);
+    let v = fw_events(&["--log-year", "2024", &fw("HQ/central.syslog")]);
+    assert_eq!(ids(&v), [21, 1, 2, 31, 99, 2]);
+    assert_eq!(v[2]["timestamp"], "2024-03-11T08:02:00.000000Z");
+    assert_eq!(v[2]["data"]["DstPort"], 3389);
+    assert!(v[4]["data"]["Message"].as_str().unwrap().contains("cron"));
+    // Same query, two vendors.
+    let v = fw_events(&["--log-year", "2024", "-e", "2", &fw("HQ")]);
+    assert_eq!(v.len(), 3);
+}
+
+#[test]
+fn firewall_clock_is_never_guessed_in_silence() {
+    let o = forhunt(&["search", "--no-progress", &fw("HQ/central.syslog")]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("no time zone"), "{err}");
+    assert!(err.contains("no year"), "{err}");
+    let args = ["--log-year", "2024", "--log-tz", "Europe/Paris"];
+    let v = fw_events(&[&args[..], &[&fw("HQ/central.syslog")]].concat());
+    assert_eq!(v[0]["timestamp"], "2024-03-11T07:01:40.000000Z");
+}
+
+/// A folder walk takes text logs by content, and leaves the others.
+#[test]
+fn firewall_logs_are_found_by_content() {
+    let v = lines(&ok(&["stats", "-q", &fw("HQ")]));
+    assert_eq!(v[0]["stats"]["files"], 2);
+    let o = forhunt(&["search", "--no-progress", &fw("HQ/application.log")]);
+    assert_eq!(o.status.code(), Some(3));
+    let id = fw_events(&["-e", "20", &fw("HQ/fortigate.log")])[0]["id"].clone();
+    let raw = ok(&[
+        "show",
+        "-q",
+        "-F",
+        "raw",
+        id.as_str().unwrap(),
+        "-p",
+        &fw("HQ"),
+    ]);
+    assert!(raw.starts_with("date=2024-03-11 time=09:11:00"), "{raw}");
+}
+
+/// Every check fires on one of the fixtures: a query that stops matching
+/// would read as a clean `NO_HIT`.
+#[test]
+fn firewall_checks_fire() {
+    let checks = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../skill/references/checklists/checklists.json");
+    let out = ok(&[
+        "checklist",
+        "-q",
+        "-k",
+        &checks.display().to_string(),
+        "--tactic",
+        "firewall",
+        &fw(""),
+        "-F",
+        "json",
+    ]);
+    let v: Value = serde_json::from_str(&out).unwrap();
+    let quiet: Vec<&str> = v
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["status"] != "HIT?")
+        .map(|r| r["id"].as_str().unwrap())
+        .collect();
+    assert!(quiet.is_empty(), "{quiet:?}");
+}
+
 fn sigma_rules(sub: &str) -> String {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/sigma")
@@ -1975,6 +2072,15 @@ fn ioc_reads_every_artifact() {
     let hash = get("93a6015a3874a774dd59fdd5db19414b301525381eb5ddcc265cdcc68bb9d350");
     assert_eq!(hash["type"], "SHA256");
     assert!(hash["internal"].is_null());
+    // Firewall and VPN logs.
+    let v = lines(&ok(&["ioc", "-q", &p("firewall"), "-F", "jsonl"]));
+    let get = |x: &str| v.iter().find(|i| i["value"] == x).unwrap();
+    assert_eq!(get("gofile.io")["hosts"], serde_json::json!(["FW-HQ"]));
+    assert_eq!(
+        get("https://gofile.io/uploadFiles")["fields"],
+        serde_json::json!(["Url"])
+    );
+    assert!(get("203.0.113.50")["events"].as_u64().unwrap() > 1);
 }
 
 #[test]

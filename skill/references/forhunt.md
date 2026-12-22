@@ -186,6 +186,66 @@ Every message in the file is an event. Reading guide: `mail-hunting.md`.
 `User` is the profile holding the file, `Mailbox` the store's name when it has one, and
 `Nid` links an attachment to its message.
 
+## Firewall and VPN (beta)
+
+Beta: written from vendor formats and public samples. Check a finding that matters against its
+line (`show <id> -F raw`). Report a line that is misread or left as event 99 at
+<https://github.com/0xRD/forensic-hunter/issues>, with addresses and names replaced.
+
+Text logs are found by extension (`.log`, `.txt`, `.csv`, `.syslog`..., rotated names
+included), then taken only if one of their first 40 lines is recognised. Name a file directly
+when its extension is unusual. Compressed logs must be unpacked first. Reading guide:
+`firewall-hunting.md`; checks: `--tactic firewall` (FH-FW-001..032).
+
+| Vendor | Products | Log formats | VPN |
+|---|---|---|---|
+| Fortinet | FortiGate | key=value, CSV, CEF | IPsec, SSL VPN |
+| Palo Alto Networks | PAN-OS firewalls, Panorama | syslog CSV, CEF, LEEF | GlobalProtect |
+| Cisco | ASA, Firepower / FTD, Meraki MX | syslog | AnyConnect / Secure Client, IPsec |
+| Check Point | Quantum gateways | Log Exporter syslog, CEF, LEEF | Mobile Access, IPsec |
+| Juniper | SRX | structured and plain syslog | IPsec |
+| Sophos | Firewall (XG / XGS), UTM | key=value | SSL VPN, IPsec |
+| SonicWall | SonicOS firewalls, SMA 100 | key=value, CEF | SSL VPN, IPsec |
+| Stormshield | SNS | key=value (syslog or the appliance's own files) | SSL VPN, IPsec |
+| WatchGuard | Firebox | syslog, LEEF | SSL VPN, IPsec |
+| Forcepoint | NGFW | CEF, LEEF | |
+| Ivanti / Pulse Secure | Connect Secure | standard, WELF | SSL VPN |
+| F5 | BIG-IP (APM, AFM, ASM) | syslog, key=value, CEF | APM |
+| Citrix | NetScaler ADC / Gateway | syslog, CEF | Gateway SSL VPN |
+| Netgate / OPNsense | pfSense, OPNsense | filterlog | OpenVPN, IPsec (strongSwan) |
+| Linux | netfilter (iptables, nftables, UFW, UniFi) | kernel log | OpenVPN, strongSwan |
+| Microsoft | Windows Defender Firewall | `pfirewall.log` | |
+| Any other | | CEF, LEEF | |
+
+The provider is the product and `Computer` the device. Same ids and names for every vendor:
+
+| `-c Firewall -e` | Meaning |
+|---|---|
+| 1 / 2 / 3 | Traffic allowed / denied / outcome not given |
+| 10 | Threat: IPS, antivirus, anti-bot, sandbox |
+| 11 | Web, DNS and application control |
+| 20 / 21 / 22 / 23 | VPN session opened / closed / failed / other |
+| 30 / 31 / 32 | User authentication accepted / refused / other |
+| 40 / 41 | Administrator login / failed login |
+| 42 / 43 | Configuration changed / other administrator activity |
+| 50 | System event |
+| 99 | Line not understood: its text in `Message` |
+
+Fields, when the line holds them: `SrcIp`, `SrcPort`, `DstIp`, `DstPort`, `NatSrcIp`,
+`NatSrcPort`, `NatDstIp`, `NatDstPort`, `Protocol`, `Application`, `Action` (the vendor's word),
+`Outcome` (`allowed`, `blocked`, `success`, `failure`), `User`, `Rule`, `SrcZone`, `DstZone`,
+`BytesSent`, `BytesReceived`, `Bytes` (when only the total is given), `Duration`, `Url`, `Threat`, `Severity`, `Message`,
+`Category`, `LogType`, `MsgId`; then the vendor's other fields under their own names.
+`SrcScope` and `DstScope` are added by forhunt: `internal` for private, loopback, link-local
+and shared (100.64.0.0/10) addresses, else `external`.
+`DirectionUnknown=true` (Cisco ASA): the line closes a connection whose opening is not in the
+file, so `SrcIp` and `DstIp` may be swapped.
+
+Times: a line's own offset is used when it has one. Otherwise it is read as UTC, or in the zone
+given with `--log-tz`. A line without a year gets it from the file's modification date, or
+`--log-year` (the year of the last line). Both guesses are announced on stderr.
+`NoTime=true` marks a line without any time (dated 1970). `show <id> -F raw` prints the line.
+
 ## IOCs
 
 `forhunt ioc <paths>` takes the filters above, and:

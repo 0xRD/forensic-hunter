@@ -1,6 +1,6 @@
 {
  "version": 1,
- "min_forhunt": "0.6.0",
+ "min_forhunt": "0.9.0",
  "checks": [
   {
    "id": "FH-INIT-001",
@@ -6164,6 +6164,583 @@
    ],
    "forhunt": [
     "forhunt search <paths> -c Mail -e 1 -f Unsent=true --format llm"
+   ],
+   "severity": "informational",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-001",
+   "title": "Failed VPN and portal logins (guessing, spraying)",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    22,
+    31
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 22,31 --format llm"
+   ],
+   "severity": "medium",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-002",
+   "title": "VPN sessions opened from outside: account and source review",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    20,
+    30
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 20,30 -f SrcScope=external --format llm"
+   ],
+   "severity": "medium",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-003",
+   "title": "VPN or portal login with a generic, default or service account",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    20,
+    30
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 20,30 --regex 'User=^([^\\\\/]+[\\\\/])?(admin|administrat(or|eur)|root|test|guest|invite|user|vpn|sslvpn|support|backup|scan(ner)?|svc[-_.].*|sql.*|temp)(@.*)?$' --format llm"
+   ],
+   "severity": "high",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-004",
+   "title": "Administrator login to the appliance from an external address",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    40
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 40 -f SrcScope=external --format llm"
+   ],
+   "severity": "critical",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-005",
+   "title": "Failed administrator logins on the appliance",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    41
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 41 --format llm"
+   ],
+   "severity": "medium",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-006",
+   "title": "Configuration changed: inventory",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    42
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 42 --format llm"
+   ],
+   "severity": "medium",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-007",
+   "title": "Account created or changed on the appliance",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    42
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 42 --regex 'system\\.admin|mgt-config users|\\badmin(istrator)?s? (user |account )?.{0,40}\\b(add|creat)|\\b(add|creat)\\w* .{0,40}\\badmin|username \\S+ .*privilege 15|user\\.local' --format llm"
+   ],
+   "severity": "high",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-008",
+   "title": "Logging disabled, redirected or cleared",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    40,
+    42,
+    50
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 40,42,50 --regex 'no logging|logging (disable|off)|log\\.(setting|syslogd|fortianalyzer|disk)|log-settings|(clear|delet|eras|purg)\\w* .{0,30}\\blogs?\\b|\\blogs?\\b.{0,30}(cleared|deleted|erased|purged)' --format llm"
+   ],
+   "severity": "high",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-009",
+   "title": "Filtering, NAT or publication rule changed",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    42
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 42 --regex 'firewall\\.policy|firewall\\.(vip|address)|rulebase|access-list|access-group|security-policy|\\bnat\\b|port.?forward' --format llm"
+   ],
+   "severity": "high",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-010",
+   "title": "Configuration exported or copied off the appliance",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    40,
+    42,
+    50
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 40,42,50 --regex '(backup|export|download|copy|sav(e|ed|ing)).{0,40}config|config\\w*.{0,40}(backup|export|download|copied)|running-config.*(tftp|ftp|scp|http)' --format llm"
+   ],
+   "severity": "high",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-011",
+   "title": "Exploit attempts on the VPN portal or appliance",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    3,
+    10,
+    11,
+    1,
+    2
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 1-3,10,11 -f SrcScope=external --regex 'Url=/remote/fgt_lang|/remote/(login|hostcheck_validate|logincheck)|/dana-(na|ws|admin)/|/api/v1/totp/|\\+CSCO[ETLU]\\+|/global-protect/|/ssl-vpn/|/vpns?/|/oauth/idp/|/clients/mycrl|\\.\\./|%2e%2e|\\$\\{jndi:|/cgi-bin/' --format llm"
+   ],
+   "severity": "high",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-012",
+   "title": "Threat detected and not blocked",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    10
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 10 -f Outcome=allowed --format llm"
+   ],
+   "severity": "high",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-013",
+   "title": "Threat detected from an internal host",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    10
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 10 -f SrcScope=internal --format llm"
+   ],
+   "severity": "high",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-014",
+   "title": "Threat detections: inventory",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    10
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 10 --format llm"
+   ],
+   "severity": "low",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-015",
+   "title": "Administration service reached from the Internet",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    1
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 1 -f SrcScope=external --regex 'DstPort=^(21|22|23|135|139|445|1433|3306|3389|5432|5900|5985|5986|8291)$' --format llm"
+   ],
+   "severity": "high",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-016",
+   "title": "Internal connections to administration ports across zones",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    1
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 1 -f SrcScope=internal -f DstScope=internal --regex 'DstPort=^(22|135|139|445|3389|5985|5986)$' --format llm"
+   ],
+   "severity": "medium",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-017",
+   "title": "Internal host denied towards many internal addresses or ports",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    2
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 2 -f SrcScope=internal -f DstScope=internal --format llm"
+   ],
+   "severity": "medium",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-018",
+   "title": "Internal host denied towards the Internet",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    2
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 2 -f SrcScope=internal -f DstScope=external --format llm"
+   ],
+   "severity": "medium",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-019",
+   "title": "Large upload to an external address",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    1
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 1 -f SrcScope=internal -f DstScope=external -f BytesSent>=104857600 --format llm"
+   ],
+   "severity": "high",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-020",
+   "title": "File sharing service contacted",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    1,
+    3,
+    11
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 1,3,11 --regex 'Application=mega(\\.nz|\\.co\\.nz|sync|upload)|\\bmega\\b|rclone|anonfiles|gofile|transfer\\.sh|wetransfer|dropbox|pcloud|mediafire|file\\.io|temp\\.sh|put\\.io|sendspace|bashupload|catbox' --format llm",
+    "forhunt search <paths> -c Firewall -e 1,3,11 --regex 'Url=mega(\\.nz|\\.co\\.nz|sync|upload)|\\bmega\\b|rclone|anonfiles|gofile|transfer\\.sh|wetransfer|dropbox|pcloud|mediafire|file\\.io|temp\\.sh|put\\.io|sendspace|bashupload|catbox' --format llm"
+   ],
+   "severity": "medium",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-021",
+   "title": "Remote access or tunnelling tool on the network",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    1,
+    2,
+    3,
+    11
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 1-3,11 --regex 'Application=anydesk|teamviewer|screenconnect|connectwise|splashtop|atera|rustdesk|ngrok|ultraviewer|supremo|logmein|gotoassist|meshcentral|dwservice|remote ?utilities|simplehelp|netsupport|tailscale|zerotier|cloudflared|trycloudflare' --format llm",
+    "forhunt search <paths> -c Firewall -e 1-3,11 --regex 'Url=anydesk|teamviewer|screenconnect|connectwise|splashtop|atera|rustdesk|ngrok|ultraviewer|supremo|logmein|gotoassist|meshcentral|dwservice|remote ?utilities|simplehelp|netsupport|tailscale|zerotier|cloudflared|trycloudflare' --format llm"
+   ],
+   "severity": "high",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-022",
+   "title": "Anonymiser or Tor traffic",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    1,
+    2,
+    3,
+    10,
+    11
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 1-3,10,11 --regex 'Application=\\btor\\b|onion|tor2web|\\bi2p\\b|psiphon|ultrasurf|nordvpn|protonvpn|mullvad|hidemyass|anonymi[sz]|proxy.?avoid|socks' --format llm",
+    "forhunt search <paths> -c Firewall -e 1-3,10,11 --regex 'Threat=\\btor\\b|onion|tor2web|\\bi2p\\b|psiphon|ultrasurf|nordvpn|protonvpn|mullvad|hidemyass|anonymi[sz]|proxy.?avoid|socks' --format llm",
+    "forhunt search <paths> -c Firewall -e 1-3,10,11 --regex 'Url=\\btor\\b|onion|tor2web|\\bi2p\\b|psiphon|ultrasurf|nordvpn|protonvpn|mullvad|hidemyass|anonymi[sz]|proxy.?avoid|socks' --format llm"
+   ],
+   "severity": "medium",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-023",
+   "title": "Allowed outbound connection on a port common in attack tools",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    1
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 1 -f SrcScope=internal -f DstScope=external --regex 'DstPort=^(1080|1337|2222|3333|4443|4444|4445|5555|6666|6667|7777|8081|8443|8888|9001|9002|9999|31337|50050)$' --format llm"
+   ],
+   "severity": "medium",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-024",
+   "title": "Internal host sends SMB, LDAP or RDP to the Internet",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    1
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 1 -f SrcScope=internal -f DstScope=external --regex 'DstPort=^(139|389|445|636|3389)$' --format llm"
+   ],
+   "severity": "high",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-025",
+   "title": "DNS sent straight to external resolvers",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    1
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 1 -f SrcScope=internal -f DstScope=external --regex 'DstPort=^(53|853)$' --format llm"
+   ],
+   "severity": "medium",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-026",
+   "title": "Clear-text transfer to an external address",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    1
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 1 -f SrcScope=internal -f DstScope=external --regex 'DstPort=^(20|21|23|69|873)$' --format llm"
+   ],
+   "severity": "medium",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-027",
+   "title": "Web request to a malicious or suspicious category",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    10,
+    11
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 10,11 --regex 'malware|malicious|phish|command.and.control|\\bc2\\b|botnet|spyware|newly.(registered|observed)|suspicious|hacking|compromised' --format llm"
+   ],
+   "severity": "high",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-028",
+   "title": "Executable, script or bare address requested",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    1,
+    3,
+    11
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 1,3,11 -f SrcScope=internal --regex 'Url=https?://[0-9]{1,3}(\\.[0-9]{1,3}){3}|\\.(exe|dll|ps1|hta|vbs|js|msi|bat|cmd|scr|iso|img|lnk|cab)(\\?|$)' --format llm"
+   ],
+   "severity": "medium",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-029",
+   "title": "Cryptocurrency mining",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    1,
+    2,
+    3,
+    10,
+    11
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 1-3,10,11 --regex 'stratum|coinhive|minexmr|nanopool|supportxmr|xmrig|\\bminer\\b|cryptomin|coin.?min|nicehash|2miners|f2pool' --format llm"
+   ],
+   "severity": "medium",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-030",
+   "title": "Tunnelling protocol through the firewall",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    1
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 1 --regex 'Protocol=^(4|41|47|gre|ipip|ipencap|ipv6|6in4)$' --format llm"
+   ],
+   "severity": "medium",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-031",
+   "title": "Appliance restarted, crashed or its firmware changed",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    40,
+    42,
+    50
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 40,42,50 --regex 'reboot|restart|shut.?down|firmware|upgrad|image (install|load)|factory|crash|core.?dump|integrity|power.?(off|on|cycle)|boot' --format llm"
+   ],
+   "severity": "medium",
+   "verified": false,
+   "absence_is_no_hit": false
+  },
+  {
+   "id": "FH-FW-032",
+   "title": "Lines forhunt did not understand",
+   "tactic": "firewall",
+   "channels": [
+    "Firewall"
+   ],
+   "event_ids": [
+    99
+   ],
+   "forhunt": [
+    "forhunt search <paths> -c Firewall -e 99 --format llm"
    ],
    "severity": "informational",
    "verified": false,
