@@ -471,32 +471,33 @@ pub fn leef(line: &str) -> Option<Event<'_>> {
     } else {
         sep
     };
-    let ext: Pairs = if !two && !ext.contains(sep) && ext.contains('|') {
-        // Palo Alto documents `|` between attributes; a value may hold one.
-        let mut out = Pairs::new();
-        for part in ext.split('|') {
-            match part.split_once('=') {
-                Some((k, v)) if at_key(part.as_bytes()) => {
-                    out.push((k, Cow::Borrowed(v.trim())));
-                }
-                _ => {
-                    if let Some((_, v)) = out.last_mut() {
-                        let v = v.to_mut();
-                        v.push('|');
-                        v.push_str(part);
+    let ext: Pairs =
+        if !two && !ext.contains(sep) && ext.split('|').skip(1).any(|p| at_key(p.as_bytes())) {
+            // Palo Alto documents `|` between attributes; a value may hold one.
+            let mut out = Pairs::new();
+            for part in ext.split('|') {
+                match part.split_once('=') {
+                    Some((k, v)) if at_key(part.as_bytes()) => {
+                        out.push((k, Cow::Borrowed(v.trim())));
+                    }
+                    _ => {
+                        if let Some((_, v)) = out.last_mut() {
+                            let v = v.to_mut();
+                            v.push('|');
+                            v.push_str(part);
+                        }
                     }
                 }
             }
-        }
-        out
-    } else if ext.contains(sep) {
-        ext.split(sep)
-            .filter_map(|p| p.split_once('='))
-            .map(|(k, v)| (k.trim(), Cow::Borrowed(v.trim())))
-            .collect()
-    } else {
-        pairs(ext)
-    };
+            out
+        } else if ext.contains(sep) {
+            ext.split(sep)
+                .filter_map(|p| p.split_once('='))
+                .map(|(k, v)| (k.trim(), Cow::Borrowed(v.trim())))
+                .collect()
+        } else {
+            pairs(ext)
+        };
     Some(Event {
         vendor: unescape(h[1].trim()),
         product: unescape(h[2].trim()),

@@ -583,11 +583,20 @@ pub fn is_juniper(line: &str) -> bool {
     // `LOGIN_SUCCESS: `, `UI_THEME: `: anyone's words, unless one of the
     // system's own programs says them.
     let common = ["UI_", "LOGIN_", "IKE_", "SSHD_", "NSD_"];
-    !common.iter().any(|p| c[1].starts_with(p))
-        || matches!(
-            text::header(line).prog,
+    if !common.iter().any(|p| c[1].starts_with(p)) {
+        return true;
+    }
+    // `mgd[12]: `, also on lines whose header was taken off.
+    let before = line[..c.get(1).map_or(0, |m| m.start())].trim_end_matches([':', ' ']);
+    let word = before.rsplit(' ').next().unwrap_or("");
+    let prog = word.split('[').next().unwrap_or("");
+    let ours = |p| {
+        matches!(
+            p,
             "mgd" | "sshd" | "login" | "kmd" | "iked" | "ikemd" | "nsd" | "jsd" | "cli" | "pkid"
         )
+    };
+    ours(prog) || ours(text::header(line).prog)
 }
 
 const JUNIPER: &[(F, &[&str])] = &[
