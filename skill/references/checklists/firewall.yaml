@@ -1,0 +1,1046 @@
+tactic: firewall
+title: Firewall and VPN (perimeter)
+description: 'What the perimeter saw, which no Windows log holds: VPN and administrator logins, exploit attempts on the appliance itself, inbound and outbound connections with their volumes, IPS and web filter verdicts. forhunt reads the text logs of the main vendors onto channel Firewall with the same event ids and field names for all of them: 1 allowed, 2 denied, 3 other traffic, 10 threat, 11 web, 20 to 23 VPN, 30 to 32 user authentication, 40 to 42 administration, 50 system, 99 line not understood. SrcScope and DstScope say whether an address is internal (private ranges) or external. Which events exist depends on what each rule logs: an empty result on an unlogged rule proves nothing. See references/firewall-hunting.md.'
+checks:
+- id: FH-FW-001
+  title: Failed VPN and portal logins (guessing, spraying)
+  tactic: firewall
+  attack:
+  - T1110.001
+  - T1110.003
+  channel: Firewall
+  event_ids:
+  - 22
+  - 31
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - VPN and authentication events logged (some devices only log failures by default)
+  logic:
+    selection:
+      EventID:
+      - 22
+      - 31
+    condition: count(selection) by SrcIp > 20 within 10m, or many distinct User for one SrcIp
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 22,31 --format llm
+  pivots:
+  - 'Group by SrcIp, then by User: one source and many users is spraying, many sources and one user is a targeted account'
+  - The same SrcIp or User on ids 20 and 30 afterwards (FH-FW-002)
+  - 'The same users in Security 4625, 4771 and 4776: the appliance relays them to the domain'
+  false_positives:
+  - 'Expired passwords, saved credentials on phones: few users, internal rhythm'
+  - 'Constant background guessing from the Internet: matters when a success follows'
+  severity: medium
+  sources:
+  - https://attack.mitre.org/techniques/T1110/001/
+  - https://attack.mitre.org/techniques/T1110/003/
+  verified: false
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read. Threshold is a tunable starting point. The summary line of search gives the top SrcIp and User.
+- id: FH-FW-002
+  title: 'VPN sessions opened from outside: account and source review'
+  tactic: firewall
+  attack:
+  - T1133
+  - T1078
+  channel: Firewall
+  event_ids:
+  - 20
+  - 30
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - VPN and authentication events logged (some devices only log failures by default)
+  logic:
+    selection:
+      EventID:
+      - 20
+      - 30
+      SrcScope: external
+    condition: selection
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 20,30 -f SrcScope=external --format llm
+  pivots:
+  - 'For each User: usual SrcIp, country and hours; two distant sources close in time'
+  - The address given to the client, then its connections on ids 1 and 2 (FH-FW-016) and its 4624 type 3 and 10 logons
+  - Failures for the same user or source just before
+  false_positives:
+  - 'Every legitimate remote worker: an inventory, not a detection'
+  severity: medium
+  sources:
+  - https://attack.mitre.org/techniques/T1133/
+  - https://attack.mitre.org/techniques/T1078/
+  verified: false
+  notes: 'Field names and event ids come from forhunt''s own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read. Ransomware intrusions often start with a valid VPN account: read the list, do not only count it.'
+- id: FH-FW-003
+  title: VPN or portal login with a generic, default or service account
+  tactic: firewall
+  attack:
+  - T1078.001
+  - T1133
+  channel: Firewall
+  event_ids:
+  - 20
+  - 30
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - VPN and authentication events logged (some devices only log failures by default)
+  logic:
+    selection:
+      EventID:
+      - 20
+      - 30
+      User|re: ^([^\\/]+[\\/])?(admin|administrat(or|eur)|root|test|guest|invite|user|vpn|sslvpn|support|backup|scan(ner)?|svc[-_.].*|sql.*|temp)(@.*)?$
+    condition: selection
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 20,30 --regex 'User=^([^\\/]+[\\/])?(admin|administrat(or|eur)|root|test|guest|invite|user|vpn|sslvpn|support|backup|scan(ner)?|svc[-_.].*|sql.*|temp)(@.*)?$' --format llm
+  pivots:
+  - Who owns the account, and does it have MFA?
+  - Everything from its session address
+  false_positives:
+  - Site-to-site or monitoring accounts named this way
+  severity: high
+  sources:
+  - https://attack.mitre.org/techniques/T1078/001/
+  - https://attack.mitre.org/techniques/T1133/
+  verified: false
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read.
+- id: FH-FW-004
+  title: Administrator login to the appliance from an external address
+  tactic: firewall
+  attack:
+  - T1133
+  - T1078
+  channel: Firewall
+  event_ids:
+  - 40
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - Device event logs forwarded, not only traffic logs
+  logic:
+    selection:
+      EventID: 40
+      SrcScope: external
+    condition: selection
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 40 -f SrcScope=external --format llm
+  pivots:
+  - Configuration changes that follow (FH-FW-006 to FH-FW-010)
+  - Was the administration interface meant to be reachable from the Internet?
+  - Firmware version against the vendor's advisories for the date
+  false_positives:
+  - A provider managing the device from a known address
+  severity: critical
+  sources:
+  - https://attack.mitre.org/techniques/T1133/
+  - https://attack.mitre.org/techniques/T1078/
+  verified: false
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read.
+- id: FH-FW-005
+  title: Failed administrator logins on the appliance
+  tactic: firewall
+  attack:
+  - T1110
+  channel: Firewall
+  event_ids:
+  - 41
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - Device event logs forwarded, not only traffic logs
+  logic:
+    selection:
+      EventID: 41
+    condition: selection
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 41 --format llm
+  pivots:
+  - 'SrcScope external: the interface is exposed. Internal: which host, and what else did it try?'
+  - An id 40 from the same SrcIp
+  false_positives:
+  - Mistyped passwords
+  - Vulnerability scanners and monitoring
+  severity: medium
+  sources:
+  - https://attack.mitre.org/techniques/T1110/
+  verified: false
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read.
+- id: FH-FW-006
+  title: 'Configuration changed: inventory'
+  tactic: firewall
+  attack:
+  - T1686.002
+  channel: Firewall
+  event_ids:
+  - 42
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - Device event logs forwarded, not only traffic logs
+  logic:
+    selection:
+      EventID: 42
+    condition: selection
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 42 --format llm
+  pivots:
+  - User and SrcIp of each change against the change records
+  - Changes shortly after a login of FH-FW-004, or outside working hours
+  - Compare the running configuration with a backup from before the incident
+  false_positives:
+  - Normal administration
+  severity: medium
+  sources:
+  - https://attack.mitre.org/techniques/T1686/002/
+  verified: false
+  notes: 'Field names and event ids come from forhunt''s own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read. An inventory: read every line inside the incident window.'
+- id: FH-FW-007
+  title: Account created or changed on the appliance
+  tactic: firewall
+  attack:
+  - T1136
+  - T1098
+  channel: Firewall
+  event_ids:
+  - 42
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - Device event logs forwarded, not only traffic logs
+  logic:
+    selection:
+      EventID: 42
+    keywords: any value matches system\.admin|mgt-config users|\badmin(istrator)?s? (user |account )?.{0,40}\b(add|creat)|\b(add|creat)\w* .{0,40}\badmin|username \S+ .*privilege 15|user\.local
+    condition: selection and keywords
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 42 --regex 'system\.admin|mgt-config users|\badmin(istrator)?s? (user |account )?.{0,40}\b(add|creat)|\b(add|creat)\w* .{0,40}\badmin|username \S+ .*privilege 15|user\.local' --format llm
+  pivots:
+  - The new name on ids 20, 30 and 40 afterwards
+  - Remove it only after the evidence is saved; look for the same name on the other devices
+  false_positives:
+  - Onboarding of an administrator or of a local VPN user
+  severity: high
+  sources:
+  - https://attack.mitre.org/techniques/T1136/
+  - https://attack.mitre.org/techniques/T1098/
+  verified: false
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read. Attackers who exploit an edge device often leave a local account behind.
+- id: FH-FW-008
+  title: Logging disabled, redirected or cleared
+  tactic: firewall
+  attack:
+  - T1685
+  channel: Firewall
+  event_ids:
+  - 40
+  - 42
+  - 50
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - Device event logs forwarded, not only traffic logs
+  logic:
+    selection:
+      EventID:
+      - 40
+      - 42
+      - 50
+    keywords: any value matches no logging|logging (disable|off)|log\.(setting|syslogd|fortianalyzer|disk)|log-settings|(clear|delet|eras|purg)\w* .{0,30}\blogs?\b|\blogs?\b.{0,30}(cleared|deleted|erased|purged)
+    condition: selection and keywords
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 40,42,50 --regex 'no logging|logging (disable|off)|log\.(setting|syslogd|fortianalyzer|disk)|log-settings|(clear|delet|eras|purg)\w* .{0,30}\blogs?\b|\blogs?\b.{0,30}(cleared|deleted|erased|purged)' --format llm
+  pivots:
+  - 'A silence in the device''s events after it: compare with timeline'
+  - The copy held by the syslog server or SIEM, which the change does not erase
+  false_positives:
+  - Log rotation, disk quota messages, a new syslog server
+  severity: high
+  sources:
+  - https://attack.mitre.org/techniques/T1685/
+  verified: false
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read.
+- id: FH-FW-009
+  title: Filtering, NAT or publication rule changed
+  tactic: firewall
+  attack:
+  - T1686.002
+  - T1599
+  channel: Firewall
+  event_ids:
+  - 42
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - Device event logs forwarded, not only traffic logs
+  logic:
+    selection:
+      EventID: 42
+    keywords: any value matches firewall\.policy|firewall\.(vip|address)|rulebase|access-list|access-group|security-policy|\bnat\b|port.?forward
+    condition: selection and keywords
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 42 --regex 'firewall\.policy|firewall\.(vip|address)|rulebase|access-list|access-group|security-policy|\bnat\b|port.?forward' --format llm
+  pivots:
+  - 'The rule''s name in Rule on ids 1 and 2: what went through it, from when'
+  - A rule opening any to any, or publishing an internal host
+  false_positives:
+  - Planned changes
+  severity: high
+  sources:
+  - https://attack.mitre.org/techniques/T1686/002/
+  - https://attack.mitre.org/techniques/T1599/
+  verified: false
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read.
+- id: FH-FW-010
+  title: Configuration exported or copied off the appliance
+  tactic: firewall
+  attack:
+  - T1602.002
+  channel: Firewall
+  event_ids:
+  - 40
+  - 42
+  - 50
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - Device event logs forwarded, not only traffic logs
+  logic:
+    selection:
+      EventID:
+      - 40
+      - 42
+      - 50
+    keywords: any value matches (backup|export|download|copy|sav(e|ed|ing)).{0,40}config|config\w*.{0,40}(backup|export|download|copied)|running-config.*(tftp|ftp|scp|http)
+    condition: selection and keywords
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 40,42,50 --regex '(backup|export|download|copy|sav(e|ed|ing)).{0,40}config|config\w*.{0,40}(backup|export|download|copied)|running-config.*(tftp|ftp|scp|http)' --format llm
+  pivots:
+  - 'Destination and account. A stolen configuration holds password hashes, VPN keys and the LDAP bind account: all must change'
+  false_positives:
+  - Scheduled backups to a known server; the save that follows any change
+  severity: high
+  sources:
+  - https://attack.mitre.org/techniques/T1602/002/
+  verified: false
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read.
+- id: FH-FW-011
+  title: Exploit attempts on the VPN portal or appliance
+  tactic: firewall
+  attack:
+  - T1190
+  channel: Firewall
+  event_ids:
+  - 3
+  - 10
+  - 11
+  - 1
+  - 2
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - Web, IPS or local-in traffic logging that records the URL
+  logic:
+    selection:
+      EventID:
+      - 1
+      - 2
+      - 3
+      - 10
+      - 11
+      SrcScope: external
+      Url|re: /remote/fgt_lang|/remote/(login|hostcheck_validate|logincheck)|/dana-(na|ws|admin)/|/api/v1/totp/|\+CSCO[ETLU]\+|/global-protect/|/ssl-vpn/|/vpns?/|/oauth/idp/|/clients/mycrl|\.\./|%2e%2e|\$\{jndi:|/cgi-bin/
+    condition: selection
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 1-3,10,11 -f SrcScope=external --regex 'Url=/remote/fgt_lang|/remote/(login|hostcheck_validate|logincheck)|/dana-(na|ws|admin)/|/api/v1/totp/|\+CSCO[ETLU]\+|/global-protect/|/ssl-vpn/|/vpns?/|/oauth/idp/|/clients/mycrl|\.\./|%2e%2e|\$\{jndi:|/cgi-bin/' --format llm
+  pivots:
+  - Outcome of each request, then logins from the same SrcIp (FH-FW-002, FH-FW-004)
+  - 'New processes, accounts and files on the appliance: ask the vendor''s integrity check'
+  false_positives:
+  - 'Internet-wide scanners: common, and serious only on a vulnerable version'
+  - Normal users of the portal, whose URLs match too
+  severity: high
+  sources:
+  - https://attack.mitre.org/techniques/T1190/
+  verified: false
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read. Paths belong to Fortinet, Ivanti, Cisco, Palo Alto and Citrix portals. Successful exploitation often leaves no log line.
+- id: FH-FW-012
+  title: Threat detected and not blocked
+  tactic: firewall
+  attack:
+  - T1190
+  - T1105
+  channel: Firewall
+  event_ids:
+  - 10
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - IPS / antivirus profile applied to the rule, and licensed
+  logic:
+    selection:
+      EventID: 10
+      Outcome: allowed
+    condition: selection
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 10 -f Outcome=allowed --format llm
+  pivots:
+  - 'The destination host: processes and files at that time (Sysmon 1, 3 and 11, prefetch, $MFT)'
+  - The same Threat on other hosts
+  false_positives:
+  - Low severity signatures in detection mode
+  severity: high
+  sources:
+  - https://attack.mitre.org/techniques/T1190/
+  - https://attack.mitre.org/techniques/T1105/
+  verified: false
+  notes: 'Field names and event ids come from forhunt''s own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read. The device saw it and let it through: treat each as delivered until the host shows otherwise.'
+- id: FH-FW-013
+  title: Threat detected from an internal host
+  tactic: firewall
+  attack:
+  - T1046
+  - T1071.001
+  channel: Firewall
+  event_ids:
+  - 10
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - IPS / antivirus profile applied to the rule, and licensed
+  logic:
+    selection:
+      EventID: 10
+      SrcScope: internal
+    condition: selection
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 10 -f SrcScope=internal --format llm
+  pivots:
+  - 'SrcIp is likely the compromised host: DHCP and 4624 to name it, then its checklists'
+  - DstIp and Url as indicators across every host
+  false_positives:
+  - Internal vulnerability scanners
+  - Signatures that report the client of a download as the source
+  severity: high
+  sources:
+  - https://attack.mitre.org/techniques/T1046/
+  - https://attack.mitre.org/techniques/T1071/001/
+  verified: false
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read.
+- id: FH-FW-014
+  title: 'Threat detections: inventory'
+  tactic: firewall
+  attack:
+  - T1595.002
+  channel: Firewall
+  event_ids:
+  - 10
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - IPS / antivirus profile applied to the rule, and licensed
+  logic:
+    selection:
+      EventID: 10
+    condition: selection
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 10 --format llm
+  pivots:
+  - Group by Threat, then SrcIp; the first occurrence dates the campaign
+  - A detection right before a new outbound connection from the target
+  false_positives:
+  - Internet background noise, blocked
+  severity: low
+  sources:
+  - https://attack.mitre.org/techniques/T1595/002/
+  verified: false
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read.
+- id: FH-FW-015
+  title: Administration service reached from the Internet
+  tactic: firewall
+  attack:
+  - T1133
+  - T1021.001
+  channel: Firewall
+  event_ids:
+  - 1
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - Logging enabled on the rules concerned, at session end to have byte counts
+  logic:
+    selection:
+      EventID: 1
+      SrcScope: external
+      DstPort|re: ^(21|22|23|135|139|445|1433|3306|3389|5432|5900|5985|5986|8291)$
+    condition: selection
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 1 -f SrcScope=external --regex 'DstPort=^(21|22|23|135|139|445|1433|3306|3389|5432|5900|5985|5986|8291)$' --format llm
+  pivots:
+  - 'BytesSent and Duration: a real session or a probe'
+  - 'NatDstIp is the published host: its 4624, 4625 and 1149 events with this source'
+  false_positives:
+  - Published SFTP or SSH services
+  - Site-to-site partners with public addresses
+  severity: high
+  sources:
+  - https://attack.mitre.org/techniques/T1133/
+  - https://attack.mitre.org/techniques/T1021/001/
+  verified: false
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read. Allowed sessions only.
+- id: FH-FW-016
+  title: Internal connections to administration ports across zones
+  tactic: firewall
+  attack:
+  - T1021.001
+  - T1021.002
+  - T1021.006
+  channel: Firewall
+  event_ids:
+  - 1
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - Logging enabled on the rules concerned, at session end to have byte counts
+  - Traffic between internal zones goes through the firewall
+  logic:
+    selection:
+      EventID: 1
+      SrcScope: internal
+      DstScope: internal
+      DstPort|re: ^(22|135|139|445|3389|5985|5986)$
+    condition: selection
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 1 -f SrcScope=internal -f DstScope=internal --regex 'DstPort=^(22|135|139|445|3389|5985|5986)$' --format llm
+  pivots:
+  - One source to many destinations, above all from a VPN client address or a workstation
+  - 4624 type 3 and 10, 7045 and 5140 on the destinations at the same second
+  false_positives:
+  - 'Administration servers, file and domain services: exclude the known sources with -f SrcIp!=...'
+  severity: medium
+  sources:
+  - https://attack.mitre.org/techniques/T1021/001/
+  - https://attack.mitre.org/techniques/T1021/002/
+  - https://attack.mitre.org/techniques/T1021/006/
+  verified: false
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read.
+- id: FH-FW-017
+  title: Internal host denied towards many internal addresses or ports
+  tactic: firewall
+  attack:
+  - T1046
+  channel: Firewall
+  event_ids:
+  - 2
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - Denied traffic logged (the implicit deny often is not)
+  logic:
+    selection:
+      EventID: 2
+      SrcScope: internal
+      DstScope: internal
+    condition: count_distinct(DstIp or DstPort) by SrcIp > 25 within 5m
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 2 -f SrcScope=internal -f DstScope=internal --format llm
+  pivots:
+  - The source's processes at that time (FH-DISC checks)
+  - What the same source was allowed to reach just after
+  false_positives:
+  - Inventory, printing and backup tools, vulnerability scanners
+  severity: medium
+  sources:
+  - https://attack.mitre.org/techniques/T1046/
+  verified: false
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read. Threshold is a tunable starting point.
+- id: FH-FW-018
+  title: Internal host denied towards the Internet
+  tactic: firewall
+  attack:
+  - T1071
+  - T1095
+  channel: Firewall
+  event_ids:
+  - 2
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - Denied outbound traffic logged
+  logic:
+    selection:
+      EventID: 2
+      SrcScope: internal
+      DstScope: external
+    condition: selection
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 2 -f SrcScope=internal -f DstScope=external --format llm
+  pivots:
+  - 'A steady interval to one DstIp is a blocked beacon: the host is still infected'
+  - Servers that never browse are the ones to look at first
+  false_positives:
+  - Updates and telemetry blocked by policy, stray QUIC and NTP
+  severity: medium
+  sources:
+  - https://attack.mitre.org/techniques/T1071/
+  - https://attack.mitre.org/techniques/T1095/
+  verified: false
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read.
+- id: FH-FW-019
+  title: Large upload to an external address
+  tactic: firewall
+  attack:
+  - T1048
+  - T1567.002
+  channel: Firewall
+  event_ids:
+  - 1
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - Logging enabled on the rules concerned, at session end to have byte counts
+  logic:
+    selection:
+      EventID: 1
+      SrcScope: internal
+      DstScope: external
+      BytesSent|gte: 104857600
+    condition: selection
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 1 -f SrcScope=internal -f DstScope=external -f BytesSent>=104857600 --format llm
+  pivots:
+  - 'Sum BytesSent per SrcIp and DstIp: exfiltration is often split into many sessions'
+  - Archives created on the host before it (FH-FS and FH-COLL checks), then who owns DstIp
+  false_positives:
+  - Cloud backup and synchronisation, video calls
+  severity: high
+  sources:
+  - https://attack.mitre.org/techniques/T1048/
+  - https://attack.mitre.org/techniques/T1567/002/
+  verified: false
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read. 100 MB per session is a starting point. BytesSent is what the source sent.
+- id: FH-FW-020
+  title: File sharing service contacted
+  tactic: firewall
+  attack:
+  - T1567.002
+  channel: Firewall
+  event_ids:
+  - 1
+  - 3
+  - 11
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - Web filtering profile applied, with allowed requests logged as well, or application control
+  logic:
+    selection:
+      EventID:
+      - 1
+      - 3
+      - 11
+      Application|re: mega(\.nz|\.co\.nz|sync|upload)|\bmega\b|rclone|anonfiles|gofile|transfer\.sh|wetransfer|dropbox|pcloud|mediafire|file\.io|temp\.sh|put\.io|sendspace|bashupload|catbox
+    selection_url:
+      Url|re: mega(\.nz|\.co\.nz|sync|upload)|\bmega\b|rclone|anonfiles|gofile|transfer\.sh|wetransfer|dropbox|pcloud|mediafire|file\.io|temp\.sh|put\.io|sendspace|bashupload|catbox
+    selection_host:
+      Hostname|re: mega(\.nz|\.co\.nz|sync|upload)|\bmega\b|rclone|anonfiles|gofile|transfer\.sh|wetransfer|dropbox|pcloud|mediafire|file\.io|temp\.sh|put\.io|sendspace|bashupload|catbox
+    condition: 1 of selection*
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 1,3,11 --regex 'Application=mega(\.nz|\.co\.nz|sync|upload)|\bmega\b|rclone|anonfiles|gofile|transfer\.sh|wetransfer|dropbox|pcloud|mediafire|file\.io|temp\.sh|put\.io|sendspace|bashupload|catbox' --format llm
+  - forhunt search <paths> -c Firewall -e 1,3,11 --regex 'Url=mega(\.nz|\.co\.nz|sync|upload)|\bmega\b|rclone|anonfiles|gofile|transfer\.sh|wetransfer|dropbox|pcloud|mediafire|file\.io|temp\.sh|put\.io|sendspace|bashupload|catbox' --format llm
+  - forhunt search <paths> -c Firewall -e 1,3,11 --regex 'Hostname=mega(\.nz|\.co\.nz|sync|upload)|\bmega\b|rclone|anonfiles|gofile|transfer\.sh|wetransfer|dropbox|pcloud|mediafire|file\.io|temp\.sh|put\.io|sendspace|bashupload|catbox' --format llm
+  pivots:
+  - BytesSent of the sessions, and the user behind SrcIp
+  - rclone, MEGAsync or WinSCP in prefetch and Sysmon 1
+  false_positives:
+  - Sanctioned services
+  severity: medium
+  sources:
+  - https://attack.mitre.org/techniques/T1567/002/
+  verified: false
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read.
+- id: FH-FW-021
+  title: Remote access or tunnelling tool on the network
+  tactic: firewall
+  attack:
+  - T1219
+  - T1572
+  channel: Firewall
+  event_ids:
+  - 1
+  - 2
+  - 3
+  - 11
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - Application control or web filtering, so that Application, Url or Hostname is filled
+  logic:
+    selection:
+      EventID:
+      - 1
+      - 2
+      - 3
+      - 11
+      Application|re: anydesk|teamviewer|screenconnect|connectwise|splashtop|atera|rustdesk|ngrok|ultraviewer|supremo|logmein|gotoassist|meshcentral|dwservice|remote ?utilities|simplehelp|netsupport|tailscale|zerotier|cloudflared|trycloudflare
+    selection_url:
+      Url|re: anydesk|teamviewer|screenconnect|connectwise|splashtop|atera|rustdesk|ngrok|ultraviewer|supremo|logmein|gotoassist|meshcentral|dwservice|remote ?utilities|simplehelp|netsupport|tailscale|zerotier|cloudflared|trycloudflare
+    selection_host:
+      Hostname|re: anydesk|teamviewer|screenconnect|connectwise|splashtop|atera|rustdesk|ngrok|ultraviewer|supremo|logmein|gotoassist|meshcentral|dwservice|remote ?utilities|simplehelp|netsupport|tailscale|zerotier|cloudflared|trycloudflare
+    condition: 1 of selection*
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 1-3,11 --regex 'Application=anydesk|teamviewer|screenconnect|connectwise|splashtop|atera|rustdesk|ngrok|ultraviewer|supremo|logmein|gotoassist|meshcentral|dwservice|remote ?utilities|simplehelp|netsupport|tailscale|zerotier|cloudflared|trycloudflare' --format llm
+  - forhunt search <paths> -c Firewall -e 1-3,11 --regex 'Url=anydesk|teamviewer|screenconnect|connectwise|splashtop|atera|rustdesk|ngrok|ultraviewer|supremo|logmein|gotoassist|meshcentral|dwservice|remote ?utilities|simplehelp|netsupport|tailscale|zerotier|cloudflared|trycloudflare' --format llm
+  - forhunt search <paths> -c Firewall -e 1-3,11 --regex 'Hostname=anydesk|teamviewer|screenconnect|connectwise|splashtop|atera|rustdesk|ngrok|ultraviewer|supremo|logmein|gotoassist|meshcentral|dwservice|remote ?utilities|simplehelp|netsupport|tailscale|zerotier|cloudflared|trycloudflare' --format llm
+  pivots:
+  - 'Installation on the host: service 7045, prefetch, Amcache'
+  - Is this the support team's tool?
+  false_positives:
+  - The organisation's own remote support
+  severity: high
+  sources:
+  - https://attack.mitre.org/techniques/T1219/
+  - https://attack.mitre.org/techniques/T1572/
+  verified: false
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read.
+- id: FH-FW-022
+  title: Anonymiser or Tor traffic
+  tactic: firewall
+  attack:
+  - T1090.003
+  channel: Firewall
+  event_ids:
+  - 1
+  - 2
+  - 3
+  - 10
+  - 11
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - Application control, web filtering or IPS
+  logic:
+    selection:
+      EventID:
+      - 1
+      - 2
+      - 3
+      - 10
+      - 11
+      Application|re: \btor\b|onion|tor2web|\bi2p\b|psiphon|ultrasurf|nordvpn|protonvpn|mullvad|hidemyass|anonymi[sz]|proxy.?avoid|socks
+    selection_threat:
+      Threat|re: \btor\b|onion|tor2web|\bi2p\b|psiphon|ultrasurf|nordvpn|protonvpn|mullvad|hidemyass|anonymi[sz]|proxy.?avoid|socks
+    selection_url:
+      Url|re: \btor\b|onion|tor2web|\bi2p\b|psiphon|ultrasurf|nordvpn|protonvpn|mullvad|hidemyass|anonymi[sz]|proxy.?avoid|socks
+    condition: 1 of selection*
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 1-3,10,11 --regex 'Application=\btor\b|onion|tor2web|\bi2p\b|psiphon|ultrasurf|nordvpn|protonvpn|mullvad|hidemyass|anonymi[sz]|proxy.?avoid|socks' --format llm
+  - forhunt search <paths> -c Firewall -e 1-3,10,11 --regex 'Threat=\btor\b|onion|tor2web|\bi2p\b|psiphon|ultrasurf|nordvpn|protonvpn|mullvad|hidemyass|anonymi[sz]|proxy.?avoid|socks' --format llm
+  - forhunt search <paths> -c Firewall -e 1-3,10,11 --regex 'Url=\btor\b|onion|tor2web|\bi2p\b|psiphon|ultrasurf|nordvpn|protonvpn|mullvad|hidemyass|anonymi[sz]|proxy.?avoid|socks' --format llm
+  pivots:
+  - The process on SrcIp; ransom notes point to .onion sites
+  false_positives:
+  - Personal VPN on guest networks
+  severity: medium
+  sources:
+  - https://attack.mitre.org/techniques/T1090/003/
+  verified: false
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read.
+- id: FH-FW-023
+  title: Allowed outbound connection on a port common in attack tools
+  tactic: firewall
+  attack:
+  - T1571
+  channel: Firewall
+  event_ids:
+  - 1
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - Logging enabled on the rules concerned, at session end to have byte counts
+  logic:
+    selection:
+      EventID: 1
+      SrcScope: internal
+      DstScope: external
+      DstPort|re: ^(1080|1337|2222|3333|4443|4444|4445|5555|6666|6667|7777|8081|8443|8888|9001|9002|9999|31337|50050)$
+    condition: selection
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 1 -f SrcScope=internal -f DstScope=external --regex 'DstPort=^(1080|1337|2222|3333|4443|4444|4445|5555|6666|6667|7777|8081|8443|8888|9001|9002|9999|31337|50050)$' --format llm
+  pivots:
+  - Regular intervals and similar sizes to one DstIp
+  - Sysmon 3 on the source gives the process
+  false_positives:
+  - Web applications on 8081, 8443 and 8888
+  severity: medium
+  sources:
+  - https://attack.mitre.org/techniques/T1571/
+  verified: false
+  notes: 'Field names and event ids come from forhunt''s own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read. A port proves nothing alone: rank by rarity of DstIp.'
+- id: FH-FW-024
+  title: Internal host sends SMB, LDAP or RDP to the Internet
+  tactic: firewall
+  attack:
+  - T1187
+  - T1048
+  channel: Firewall
+  event_ids:
+  - 1
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - Logging enabled on the rules concerned, at session end to have byte counts
+  logic:
+    selection:
+      EventID: 1
+      SrcScope: internal
+      DstScope: external
+      DstPort|re: ^(139|389|445|636|3389)$
+    condition: selection
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 1 -f SrcScope=internal -f DstScope=external --regex 'DstPort=^(139|389|445|636|3389)$' --format llm
+  pivots:
+  - 'SMB outside gives away the user''s NetNTLM hash: a mail or document with a remote path is the usual cause'
+  - LDAP outside follows some exploits (JNDI lookups)
+  false_positives:
+  - Azure Files on 445, hosted remote desktops
+  severity: high
+  sources:
+  - https://attack.mitre.org/techniques/T1187/
+  - https://attack.mitre.org/techniques/T1048/
+  verified: false
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read.
+- id: FH-FW-025
+  title: DNS sent straight to external resolvers
+  tactic: firewall
+  attack:
+  - T1071.004
+  - T1572
+  channel: Firewall
+  event_ids:
+  - 1
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - Logging enabled on the rules concerned, at session end to have byte counts
+  logic:
+    selection:
+      EventID: 1
+      SrcScope: internal
+      DstScope: external
+      DstPort|re: ^(53|853)$
+    condition: selection
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 1 -f SrcScope=internal -f DstScope=external --regex 'DstPort=^(53|853)$' --format llm
+  pivots:
+  - Exclude the internal resolvers, then look for a high count or volume to one DstIp (tunnel)
+  - Sysmon 22 on the host
+  false_positives:
+  - The organisation's own DNS servers, devices with fixed resolvers
+  severity: medium
+  sources:
+  - https://attack.mitre.org/techniques/T1071/004/
+  - https://attack.mitre.org/techniques/T1572/
+  verified: false
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read.
+- id: FH-FW-026
+  title: Clear-text transfer to an external address
+  tactic: firewall
+  attack:
+  - T1048.003
+  channel: Firewall
+  event_ids:
+  - 1
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - Logging enabled on the rules concerned, at session end to have byte counts
+  logic:
+    selection:
+      EventID: 1
+      SrcScope: internal
+      DstScope: external
+      DstPort|re: ^(20|21|23|69|873)$
+    condition: selection
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 1 -f SrcScope=internal -f DstScope=external --regex 'DstPort=^(20|21|23|69|873)$' --format llm
+  pivots:
+  - BytesSent; FTP data sessions use other ports of the same pair of addresses
+  false_positives:
+  - Business partners still on FTP
+  severity: medium
+  sources:
+  - https://attack.mitre.org/techniques/T1048/003/
+  verified: false
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read.
+- id: FH-FW-027
+  title: Web request to a malicious or suspicious category
+  tactic: firewall
+  attack:
+  - T1566.002
+  - T1204.001
+  - T1071.001
+  channel: Firewall
+  event_ids:
+  - 10
+  - 11
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - Web filtering profile applied, with allowed requests logged as well
+  logic:
+    selection:
+      EventID:
+      - 10
+      - 11
+    keywords: any value matches malware|malicious|phish|command.and.control|\bc2\b|botnet|spyware|newly.(registered|observed)|suspicious|hacking|compromised
+    condition: selection and keywords
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 10,11 --regex 'malware|malicious|phish|command.and.control|\bc2\b|botnet|spyware|newly.(registered|observed)|suspicious|hacking|compromised' --format llm
+  pivots:
+  - 'Outcome: an allowed one means the page was served'
+  - The mail that carried the link (FH-MAIL-001 and 002), other users who followed it
+  false_positives:
+  - Wrong or stale categories; new business sites
+  severity: high
+  sources:
+  - https://attack.mitre.org/techniques/T1566/002/
+  - https://attack.mitre.org/techniques/T1204/001/
+  - https://attack.mitre.org/techniques/T1071/001/
+  verified: false
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read.
+- id: FH-FW-028
+  title: Executable, script or bare address requested
+  tactic: firewall
+  attack:
+  - T1105
+  - T1204.001
+  channel: Firewall
+  event_ids:
+  - 1
+  - 3
+  - 11
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - Web filtering profile applied, with allowed requests logged as well
+  logic:
+    selection:
+      EventID:
+      - 1
+      - 3
+      - 11
+      SrcScope: internal
+      Url|re: https?://[0-9]{1,3}(\.[0-9]{1,3}){3}|\.(exe|dll|ps1|hta|vbs|js|msi|bat|cmd|scr|iso|img|lnk|cab)(\?|$)
+    condition: selection
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 1,3,11 -f SrcScope=internal --regex 'Url=https?://[0-9]{1,3}(\.[0-9]{1,3}){3}|\.(exe|dll|ps1|hta|vbs|js|msi|bat|cmd|scr|iso|img|lnk|cab)(\?|$)' --format llm
+  pivots:
+  - 'The file on the host: ZoneId and Sysmon 15 with the same URL'
+  - Requests from powershell, certutil or bitsadmin at that second
+  false_positives:
+  - Software updates, scripts of ordinary web pages (.js)
+  severity: medium
+  sources:
+  - https://attack.mitre.org/techniques/T1105/
+  - https://attack.mitre.org/techniques/T1204/001/
+  verified: false
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read.
+- id: FH-FW-029
+  title: Cryptocurrency mining
+  tactic: firewall
+  attack:
+  - T1496.001
+  channel: Firewall
+  event_ids:
+  - 1
+  - 2
+  - 3
+  - 10
+  - 11
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - Application control, web filtering or IPS
+  logic:
+    selection:
+      EventID:
+      - 1
+      - 2
+      - 3
+      - 10
+      - 11
+    keywords: any value matches stratum|coinhive|minexmr|nanopool|supportxmr|xmrig|\bminer\b|cryptomin|coin.?min|nicehash|2miners|f2pool
+    condition: selection and keywords
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 1-3,10,11 --regex 'stratum|coinhive|minexmr|nanopool|supportxmr|xmrig|\bminer\b|cryptomin|coin.?min|nicehash|2miners|f2pool' --format llm
+  pivots:
+  - 'How the miner arrived: an exposed service on that host is the usual way'
+  false_positives:
+  - News sites in the finance category
+  severity: medium
+  sources:
+  - https://attack.mitre.org/techniques/T1496/001/
+  verified: false
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read.
+- id: FH-FW-030
+  title: Tunnelling protocol through the firewall
+  tactic: firewall
+  attack:
+  - T1572
+  - T1095
+  channel: Firewall
+  event_ids:
+  - 1
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - Logging enabled on the rules concerned, at session end to have byte counts
+  logic:
+    selection:
+      EventID: 1
+      Protocol|re: ^(4|41|47|gre|ipip|ipencap|ipv6|6in4)$
+    condition: selection
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 1 --regex 'Protocol=^(4|41|47|gre|ipip|ipencap|ipv6|6in4)$' --format llm
+  pivots:
+  - Is the pair of addresses a documented tunnel?
+  false_positives:
+  - PPTP, SD-WAN and provider tunnels
+  severity: medium
+  sources:
+  - https://attack.mitre.org/techniques/T1572/
+  - https://attack.mitre.org/techniques/T1095/
+  verified: false
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read.
+- id: FH-FW-031
+  title: Appliance restarted, crashed or its firmware changed
+  tactic: firewall
+  attack:
+  - T1601.001
+  - T1529
+  channel: Firewall
+  event_ids:
+  - 40
+  - 42
+  - 50
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  - Device event logs forwarded, not only traffic logs
+  logic:
+    selection:
+      EventID:
+      - 40
+      - 42
+      - 50
+    keywords: any value matches reboot|restart|shut.?down|firmware|upgrad|image (install|load)|factory|crash|core.?dump|integrity|power.?(off|on|cycle)|boot
+    condition: selection and keywords
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 40,42,50 --regex 'reboot|restart|shut.?down|firmware|upgrad|image (install|load)|factory|crash|core.?dump|integrity|power.?(off|on|cycle)|boot' --format llm
+  pivots:
+  - Crashes right after odd portal requests can be failed exploitation (FH-FW-011)
+  - 'A restart erases what only lived in memory: note it in the gaps'
+  false_positives:
+  - Maintenance windows, signature database updates
+  severity: medium
+  sources:
+  - https://attack.mitre.org/techniques/T1601/001/
+  - https://attack.mitre.org/techniques/T1529/
+  verified: false
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read.
+- id: FH-FW-032
+  title: Lines forhunt did not understand
+  tactic: firewall
+  attack:
+  - T1685
+  channel: Firewall
+  event_ids:
+  - 99
+  prerequisites:
+  - Firewall or VPN logs collected (syslog server files or the devices own log export)
+  logic:
+    selection:
+      EventID: 99
+    condition: selection
+  forhunt:
+  - forhunt search <paths> -c Firewall -e 99 --format llm
+  pivots:
+  - 'Read a few: a vendor or message type without a parser is a gap to report, not an absence of activity'
+  false_positives:
+  - Lines of other programs in a shared syslog file
+  severity: informational
+  sources:
+  - https://attack.mitre.org/techniques/T1685/
+  verified: false
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read. Coverage check, not a detection.

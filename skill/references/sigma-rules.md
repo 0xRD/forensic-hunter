@@ -3,7 +3,7 @@
 `forhunt sigma` runs Sigma and Hayabusa rules over the evidence with
 forhunt's own engine, in one parallel pass: no Hayabusa binary. It reads the
 same rule files Hayabusa does, plus rules you write, and works on every
-forhunt artifact (event logs, `$MFT`, `$J`, prefetch, registry, mail).
+forhunt artifact (event logs, `$MFT`, `$J`, prefetch, registry, mail, firewall).
 
 ## Licence and credit
 
@@ -113,7 +113,7 @@ falsepositives:
 A generic Sigma rule (`logsource` only, no `Channel`) works too:
 `category: process_creation` runs on Sysmon 1 and on Security 4688 (where
 `Image` is read as `NewProcessName`), `service: security` on the Security log,
-`product: forhunt` + `service: prefetch|registry|mft|usnjrnl|mail` on forhunt's
+`product: forhunt` + `service: prefetch|registry|mft|usnjrnl|mail|firewall` on forhunt's
 artifacts. Rules for other products (Linux, cloud) are skipped with the reason.
 
 Rules of thumb:
@@ -192,6 +192,7 @@ hive of the collection when there is one):
 | `UsnJrnl` | 1-6 | `Reason`, `FileName`, `Path`, `FileAttributes` (`references/ntfs-hunting.md`) |
 | `Registry` | 2, 10-12, 20-23, 30, 40-42 | as in `references/forhunt.md` (Registry): e.g. 10 `KeyPath`, `Name`, `Command`; 11 `ServiceName`, `ImagePath`; 21 `ExePath`, `Sha1` |
 | `Mail` | 1 / 2 / 3 | message (`User`, `Mailbox`, `Folder`, `From`, `To`, `Subject`, `Urls`, `Body`, `Headers`...), attachment (`FileName`, `Sha256`...), contact (`Name`, `Email`) |
+| `Firewall` | 1 to 99 | see `forhunt.md` (`SrcIp`, `DstIp`, `DstPort`, `Action`, `Outcome`, `User`, `BytesSent`...); `category: firewall` rules run on it too, with `src_ip`, `dst_ip`, `dst_port`, `action`, `username` renamed |
 
 Example, a prefetch rule (tools run from a user profile):
 

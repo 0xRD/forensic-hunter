@@ -92,6 +92,12 @@ Properties = "props"
 TicketEncryptionType = "enc"
 TicketOptions = "topts"
 PreAuthType = "preauth"
+SrcIp = "src"
+SrcPort = "sport"
+DstIp = "dst"
+DstPort = "dport"
+BytesSent = "sent"
+BytesReceived = "rcvd"
 MemberName = "member"
 MemberSid = "member_sid"
 PrivilegeList = "privs"
@@ -948,3 +954,107 @@ channel = "Mail"
 id = 3
 title = "Mail contact"
 keep = ["Name", "Email"]
+
+# Firewall and VPN logs: the event id says what happened, for every vendor.
+
+[[event]]
+channel = "Firewall"
+id = 1
+title = "Traffic allowed"
+keep = ["SrcIp", "SrcPort", "DstIp", "DstPort", "Protocol", "Application", "Action", "Rule", "User", "BytesSent", "BytesReceived", "Duration", "NatDstIp", "Hostname"]
+
+[[event]]
+channel = "Firewall"
+id = 2
+title = "Traffic denied"
+keep = ["SrcIp", "SrcPort", "DstIp", "DstPort", "Protocol", "Application", "Action", "Rule", "User", "BytesSent", "BytesReceived", "Duration", "NatDstIp", "Hostname"]
+
+[[event]]
+channel = "Firewall"
+id = 3
+title = "Traffic (outcome not given)"
+keep = ["SrcIp", "SrcPort", "DstIp", "DstPort", "Protocol", "Application", "Action", "Rule", "User", "BytesSent", "BytesReceived", "Duration", "NatDstIp", "Hostname"]
+
+[[event]]
+channel = "Firewall"
+id = 10
+title = "Threat detected"
+keep = ["Threat", "Action", "Outcome", "Severity", "SrcIp", "SrcPort", "DstIp", "DstPort", "Application", "User", "Url", "Hostname", "Message"]
+
+[[event]]
+channel = "Firewall"
+id = 11
+title = "Web or application control"
+keep = ["Url", "Hostname", "Threat", "Action", "Outcome", "SrcIp", "SrcPort", "DstIp", "DstPort", "Application", "User", "Message"]
+
+[[event]]
+channel = "Firewall"
+id = 20
+title = "VPN session opened"
+keep = ["User", "SrcIp", "Action", "Outcome", "MsgId", "Message"]
+
+[[event]]
+channel = "Firewall"
+id = 21
+title = "VPN session closed"
+keep = ["User", "SrcIp", "Duration", "BytesSent", "BytesReceived", "Action", "Outcome", "MsgId", "Message"]
+
+[[event]]
+channel = "Firewall"
+id = 22
+title = "VPN login or tunnel failed"
+keep = ["User", "SrcIp", "Action", "Outcome", "MsgId", "Message"]
+
+[[event]]
+channel = "Firewall"
+id = 23
+title = "VPN event"
+keep = ["User", "SrcIp", "Action", "Outcome", "MsgId", "Message"]
+
+[[event]]
+channel = "Firewall"
+id = 30
+title = "User authenticated"
+keep = ["User", "SrcIp", "Action", "Outcome", "MsgId", "Message"]
+
+[[event]]
+channel = "Firewall"
+id = 31
+title = "User authentication failed"
+keep = ["User", "SrcIp", "Action", "Outcome", "MsgId", "Message"]
+
+[[event]]
+channel = "Firewall"
+id = 32
+title = "User authentication event"
+keep = ["User", "SrcIp", "Action", "Outcome", "MsgId", "Message"]
+
+[[event]]
+channel = "Firewall"
+id = 40
+title = "Administrator login or action"
+keep = ["User", "SrcIp", "Action", "Outcome", "MsgId", "Message"]
+
+[[event]]
+channel = "Firewall"
+id = 41
+title = "Administrator login failed"
+keep = ["User", "SrcIp", "Action", "Outcome", "MsgId", "Message"]
+
+[[event]]
+channel = "Firewall"
+id = 42
+title = "Configuration changed"
+keep = ["User", "SrcIp", "Action", "Outcome", "MsgId", "Message"]
+
+[[event]]
+channel = "Firewall"
+id = 50
+title = "System event"
+keep = ["Severity", "MsgId", "User", "SrcIp", "Message"]
+
+[[event]]
+channel = "Firewall"
+id = 99
+title = "Line not understood"
+keep = ["Message"]

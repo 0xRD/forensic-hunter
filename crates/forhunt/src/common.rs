@@ -50,6 +50,7 @@ pub struct Ctx {
     pub pool: rayon::ThreadPool,
     pub map: FieldMap,
     pub tz: Option<jiff::tz::TimeZone>,
+    pub log_tz: Option<jiff::tz::TimeZone>,
     pub progress: bool,
 }
 
@@ -63,20 +64,21 @@ impl Ctx {
             map.extend(&src)
                 .with_context(|| format!("invalid map {}", p.display()))?;
         }
-        let tz = match &common.tz {
-            None => None,
-            Some(name) if name.eq_ignore_ascii_case("utc") => None,
-            Some(name) => Some(
-                jiff::tz::TimeZone::get(name)
-                    .with_context(|| format!("unknown time zone `{name}`"))?,
-            ),
+        let zone = |name: &String| {
+            jiff::tz::TimeZone::get(name).with_context(|| format!("unknown time zone `{name}`"))
         };
+        let tz = match &common.tz {
+            Some(name) if !name.eq_ignore_ascii_case("utc") => Some(zone(name)?),
+            _ => None,
+        };
+        let log_tz = common.log_tz.as_ref().map(zone).transpose()?;
         let progress = !common.no_progress && !common.quiet && io::stderr().is_terminal();
         Ok(Ctx {
             common: common.clone(),
             pool,
             map,
             tz,
+            log_tz,
             progress,
         })
     }
@@ -89,6 +91,8 @@ impl Ctx {
             validate_checksums: self.common.checksums,
             slow_decoder: self.common.slow_decoder,
             registry_keys: self.common.registry_keys,
+            log_tz: self.log_tz.clone(),
+            log_year: self.common.log_year,
             key: None,
         }
     }

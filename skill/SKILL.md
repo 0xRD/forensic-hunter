@@ -1,6 +1,6 @@
 ---
 name: forensic-hunter
-description: Rigorous Windows event log (EVTX) forensics and threat hunting with the forhunt CLI and Sigma rules. Use when the user wants to analyse Windows event logs or .evtx files, triage a Windows incident (DFIR, incident response, compromise assessment), hunt for attacker activity in Security, System, Sysmon, PowerShell, RDP, WinRM, Task Scheduler or Defender logs (brute force, lateral movement, persistence, privilege escalation, credential theft, Kerberoasting, DCSync, log clearing, ransomware precursors), investigate specific Event IDs (4624, 4625, 4688, 4769, 7045, 1102, Sysmon 1/3/10...), build an incident timeline, attack path or report from EVTX files, or write and test Sigma detection rules for forhunt.
+description: Rigorous Windows event log (EVTX) forensics and threat hunting with the forhunt CLI and Sigma rules. Use when the user wants to analyse Windows event logs or .evtx files, or firewall and VPN logs (FortiGate, Palo Alto, Cisco ASA, Check Point, Sophos, Stormshield...), triage a Windows incident (DFIR, incident response, compromise assessment), hunt for attacker activity in Security, System, Sysmon, PowerShell, RDP, WinRM, Task Scheduler or Defender logs (brute force, lateral movement, persistence, privilege escalation, credential theft, Kerberoasting, DCSync, log clearing, ransomware precursors), investigate specific Event IDs (4624, 4625, 4688, 4769, 7045, 1102, Sysmon 1/3/10...), build an incident timeline, attack path or report from EVTX files, or write and test Sigma detection rules for forhunt.
 ---
 
 # Forensic Hunter: Windows event log investigations
@@ -115,6 +115,11 @@ message and draft, not only the checks (`references/mail-hunting.md`). A mailbox
 **never closed by strings**: addresses found that way are contacts, not senders. If
 one could not be read (ANSI PST, or an error), say so, and do not state "no credentials
 exposed" or "no further mail sent": drafts and the Sent folder hold both.
+Firewall and VPN logs (Fortinet, Palo Alto, Cisco, Check Point, Sophos, Stormshield and
+others) are read onto channel `Firewall`: ask for them, from the syslog server rather than the
+appliance alone, because remote access is a common way in and no Windows log shows it. Settle
+the device's time zone first (`--log-tz`), then follow `references/firewall-hunting.md`; checks
+in `references/checklists/firewall.yaml`. Read the lines forhunt did not understand (`-e 99`).
 If the analyst wants to browse in Timeline Explorer:
 `forhunt parse "$CASE/evidence" -F csv -O "$CASE/work/csv" --split host`.
 
@@ -179,7 +184,7 @@ nothing covered is `LOG_SOURCE_MISSING`. It does not decide: you review every
 row. (Without the sweep, copy `references/checklist-status-template.md` and
 fill it by hand.)
 
-The status file is large (about 100 KB for 334 checks). Work from the rows
+The status file is large (about 100 KB for 366 checks). Work from the rows
 that need you, then read the full file only to fill the coverage table:
 ```bash
 forhunt checklist "$CASE/evidence" -k references/checklists/checklists.json --actionable -q   # HIT? / REVIEW rows + summary
@@ -263,6 +268,7 @@ self-contained HTML file (`references/attack-path.md`).
 - `references/ntfs-hunting.md`: hunting and interpreting `$MFT` / `$UsnJrnl:$J` (timestomping, staging, persistence, anti-forensics, correlation)
 - `references/mail-hunting.md`: reading `.ost` and `.pst` mailboxes (senders, links, what the host sent on, secrets in drafts, where a mailbox misleads)
 - `references/prefetch-hunting.md`: hunting and interpreting `.pf` files (locations, tools, loaded files, where Prefetch misleads)
+- `references/firewall-hunting.md`: reading firewall and VPN logs (time zone, logins, appliance changes, volumes, from an address to a host)
 - `references/checklists/INDEX.md`: tactic order, coverage matrix, blind spots
 - `references/checklists/*.yaml`: the checks (schema in `SCHEMA.md`);
   `checklists.json` is the same content for `forhunt checklist`

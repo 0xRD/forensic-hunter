@@ -65,6 +65,10 @@ jobs:
           (cd fixtures/mail && find . -type f) | while IFS= read -r f; do
             cmp "fixtures/mail/$f" "target/mail-check/$f" || exit 1
           done
+          cargo run --release --locked -p evtx-gen -- firewall --out target/firewall-check
+          (cd fixtures/firewall && find . -type f) | while IFS= read -r f; do
+            cmp "fixtures/firewall/$f" "target/firewall-check/$f" || exit 1
+          done
       - name: Benchmarks compile
         run: cargo bench --workspace --no-run --locked
 

@@ -7,6 +7,8 @@ Open work, roughly by priority.
 - Mail: ANSI PST (Outlook 2002 and earlier), RTF-only bodies, messages attached
   to messages, contact addresses through the name-to-id map, deleted items, and
   searching attachments' contents.
+- Firewall: compressed logs (`.gz`), one time zone per device, the CSV exports of
+  the vendors' web consoles, quiet periods in `stats`.
 - Registry: deleted keys and values from slack, old-format (`DIRT`) log replay,
   ShimCache before Windows 10, scheduled task actions, ShellBags in
   `UsrClass.dat`, SID to account name, control sets other than the current one.

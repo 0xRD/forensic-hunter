@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.9.0 (unreleased)
+
+Firewall and VPN logs, in the same timeline as the hosts.
+
+- New channel `Firewall`: Fortinet FortiGate, Palo Alto PAN-OS, Cisco ASA, FTD and
+  Meraki, Check Point, Juniper SRX, SonicWall, Sophos Firewall and UTM, Stormshield,
+  WatchGuard, Forcepoint, Ivanti Connect Secure, F5 BIG-IP, Citrix NetScaler, pfSense /
+  OPNsense, OpenVPN, Linux netfilter, Windows Firewall, and any CEF or LEEF line. One set
+  of event ids and field names for every vendor, the vendor's own fields kept.
+- Files are recognised by content, line by line: a syslog server's file may mix devices.
+  A line that is not understood is kept as an event (id 99).
+- `SrcScope` / `DstScope`: `internal` or `external` address.
+- `--log-tz` and `--log-year` for lines that name no zone or year; forhunt warns when it
+  has to guess.
+- Sigma rules with `category: firewall` run on these logs.
+
+Skill:
+- 32 firewall and VPN checks (FH-FW-001 to 032) and a reading guide
+  (`references/firewall-hunting.md`). The checklists now need forhunt 0.9.0.
+
 ## 0.8.1 (2026-11-27)
 
 Audit of the Sigma engine (also used by forhunt-viewer): rule files from a

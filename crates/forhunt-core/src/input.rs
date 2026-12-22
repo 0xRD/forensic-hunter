@@ -27,12 +27,17 @@ fn has_glob(s: &str) -> bool {
 
 /// Explicit files are always taken (the artifact is sniffed at open time);
 /// directories are walked recursively and keep files an artifact claims by
-/// name. Globs are matched against the walk of their literal prefix.
+/// name (text logs, by name and content). Globs are matched against the walk of their literal prefix.
 pub fn expand(args: &[String], artifacts: &[Box<dyn Artifact>]) -> anyhow::Result<Expanded> {
     let mut out = BTreeSet::new();
     let mut missing = Vec::new();
     let mut errors = Vec::new();
-    let claimed = |p: &Path| artifacts.iter().any(|a| a.matches_name(p));
+    let claimed = |p: &Path| {
+        artifacts.iter().any(|a| a.matches_name(p))
+            || artifacts
+                .iter()
+                .any(|a| a.maybe_name(p) && read_head(p).is_ok_and(|h| a.sniff(&h)))
+    };
     for arg in args {
         let p = Path::new(arg);
         if p.is_file() {
@@ -122,30 +127,24 @@ fn walk(dir: &Path, f: &mut dyn FnMut(&Path), errors: &mut Vec<String>) {
     }
 }
 
+/// The first 8 KiB of a file.
+fn read_head(p: &Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut head = Vec::with_capacity(8192);
+    std::fs::File::open(p)?.take(8192).read_to_end(&mut head)?;
+    Ok(head)
+}
+
 /// Opens one artifact file: sniffs its first bytes, falls back to its name.
 pub fn open_one(
     arts: &[Box<dyn Artifact>],
     p: &Path,
     opts: &ParseOptions,
 ) -> anyhow::Result<Arc<dyn Source>> {
-    let mut head = [0u8; 8192];
-    let n = {
-        use std::io::Read;
-        let mut f =
-            std::fs::File::open(p).with_context(|| format!("{}: cannot open", p.display()))?;
-        let mut n = 0;
-        while n < head.len() {
-            let r = f.read(&mut head[n..])?;
-            if r == 0 {
-                break;
-            }
-            n += r;
-        }
-        n
-    };
+    let head = read_head(p).with_context(|| format!("{}: cannot open", p.display()))?;
     let art = arts
         .iter()
-        .find(|a| a.sniff(&head[..n]))
+        .find(|a| a.sniff(&head))
         .or_else(|| arts.iter().find(|a| a.matches_name(p)))
         .ok_or_else(|| anyhow::anyhow!("{}: unrecognised artifact type", p.display()))?;
     art.open(p, opts)

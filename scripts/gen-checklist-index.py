@@ -20,10 +20,10 @@ TEMPLATE = ROOT / "skill/references/checklist-status-template.md"
 JSON = CL / "checklists.json"
 
 # Oldest forhunt release that understands every query and channel used by the
-# checklists (0.6.0: the Mail channel). `forhunt checklist` refuses to run
+# checklists (0.9.0: the Firewall channel). `forhunt checklist` refuses to run
 # them when it is older, and the skill's install scripts update forhunt below
 # it. Raise it when a check starts to rely on something newer.
-MIN_FORHUNT = "0.6.0"
+MIN_FORHUNT = "0.9.0"
 INSTALLERS = [ROOT / "skill/scripts/install.sh", ROOT / "skill/scripts/install.ps1"]
 
 # Walk order: roughly the attack lifecycle, AD and remote access after the
@@ -32,7 +32,7 @@ ORDER = [
     "initial-access", "execution", "persistence", "privilege-escalation",
     "defense-evasion", "credential-access", "discovery", "lateral-movement",
     "remote-access", "active-directory", "collection-exfiltration", "impact",
-    "filesystem", "prefetch", "registry", "mail",
+    "filesystem", "prefetch", "registry", "mail", "firewall",
 ]
 PREFIX = {
     "initial-access": "INIT", "execution": "EXE", "persistence": "PER",
@@ -40,7 +40,7 @@ PREFIX = {
     "credential-access": "CRED", "discovery": "DISC", "lateral-movement": "LAT",
     "remote-access": "RMT", "active-directory": "AD",
     "collection-exfiltration": "COLL", "impact": "IMP", "filesystem": "FS", "prefetch": "PF",
-    "registry": "REG", "mail": "MAIL",
+    "registry": "REG", "mail": "MAIL", "firewall": "FW",
 }
 REQUIRED = ["id", "title", "tactic", "attack", "channel", "event_ids", "prerequisites",
             "logic", "pivots", "false_positives", "severity", "sources", "verified"]
@@ -61,6 +61,7 @@ SOURCES = [
     ("Prefetch", lambda c: c == "Prefetch"),
     ("Registry", lambda c: c == "Registry"),
     ("Mail", lambda c: c == "Mail"),
+    ("Firewall", lambda c: c == "Firewall"),
     ("Other", None),
 ]
 
@@ -89,8 +90,9 @@ and the gap goes into the report.
 | Prefetch not collected (`C:\\Windows\\Prefetch`), disabled (common on servers) or evicted (limited number of `.pf` files) | which programs ran, from where, how often and what they loaded when 4688 and Sysmon 1 are absent; arguments and users are never in a `.pf` | prefetch |
 | Registry hives not collected, or their `.LOG1`/`.LOG2` left behind | autoruns, services, ShimCache, Amcache, BAM, UserAssist, local accounts; without the logs, the last changes before collection; deleted keys are never visible | registry |
 | Mailboxes not collected (`.ost`, `.pst`), or held only on the mail server | senders, links, attachments, what the host sent on, secrets in drafts | mail |
+| Firewall and VPN logs not collected, or rules that do not log | remote logins, exploitation of the appliance, volumes sent out, which host talked to which address, attempts that were blocked | firewall |
 | Retention: log rolled over or cleared | anything before the first event; check `stats` first/last time, `log_tampering`, `rid_gaps`, `quiet_periods` | all |
-| Not in EVTX at all | VPN/firewall/proxy logs, EDR telemetry, file contents, memory, network bytes transferred, browser history | exfiltration volume, C2 content, initial access via external services |
+| Not in EVTX at all | proxy server logs, EDR telemetry, file contents, memory, browser history | C2 content |
 """
 
 

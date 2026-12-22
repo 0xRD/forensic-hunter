@@ -7,6 +7,7 @@
 //! evtx-gen ntfs-corpus --out corpus/ntfs --records 1000000
 //! evtx-gen prefetch --out fixtures/prefetch       # .pf fixtures (same scenario)
 //! evtx-gen registry --out fixtures/registry       # hive fixtures (same scenario)
+//! evtx-gen firewall --out fixtures/firewall       # firewall / VPN logs (same scenario)
 //! ```
 //!
 //! No real log data is involved: every value comes from a seeded generator
@@ -16,6 +17,7 @@
 #![allow(clippy::too_many_arguments)]
 
 mod events;
+mod firewall;
 mod ntfs;
 mod prefetch;
 mod pst;
@@ -81,6 +83,12 @@ enum Cmd {
     /// Mailboxes of WS-07 for the same scenario: an OST, a PST, a damaged copy.
     Mail {
         #[arg(long, default_value = "fixtures/mail")]
+        out: PathBuf,
+    },
+    /// Firewall and VPN logs of the same scenario: several vendors, one mixed
+    /// syslog file, and a device that trips every other check.
+    Firewall {
+        #[arg(long, default_value = "fixtures/firewall")]
         out: PathBuf,
     },
     /// A large `$MFT` and `$J` of background activity.
@@ -1829,6 +1837,17 @@ fn registry_fixtures(out: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn firewall_fixtures(out: &Path) -> anyhow::Result<()> {
+    std::fs::create_dir_all(out.join("HQ"))?;
+    std::fs::create_dir_all(out.join("HUNT"))?;
+    std::fs::write(out.join("HQ/fortigate.log"), firewall::fortigate())?;
+    std::fs::write(out.join("HQ/central.syslog"), firewall::syslog())?;
+    std::fs::write(out.join("HQ/application.log"), firewall::OTHER)?;
+    std::fs::write(out.join("HUNT/fortigate.log"), firewall::hunt())?;
+    println!("{}: 3 firewall logs, 1 other log", out.display());
+    Ok(())
+}
+
 fn main() -> anyhow::Result<()> {
     match Cli::parse().cmd {
         Cmd::Fixtures { out } => fixtures(&out),
@@ -1836,6 +1855,7 @@ fn main() -> anyhow::Result<()> {
         Cmd::Prefetch { out } => prefetch_fixtures(&out),
         Cmd::Registry { out } => registry_fixtures(&out),
         Cmd::Mail { out } => mail_fixtures(&out),
+        Cmd::Firewall { out } => firewall_fixtures(&out),
         Cmd::NtfsCorpus { out, records, seed } => ntfs_corpus(&out, records, seed),
         Cmd::Corpus {
             out,

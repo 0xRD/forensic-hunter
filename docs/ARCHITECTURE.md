@@ -2,7 +2,7 @@
 
 ```
 crates/forhunt-core     event model (EventView), Artifact/Source traits, EVTX,
-                        NTFS ($MFT, $UsnJrnl:$J), prefetch, registry and mail sources,
+                        NTFS ($MFT, $UsnJrnl:$J), prefetch, registry, mail and firewall sources,
                         LZXPRESS Huffman decoder, JSON scanner, filters,
                         Sigma rule engine (sigma/: YAML tree, compiler,
                         evaluator, per-(channel, id) plans),
@@ -12,7 +12,7 @@ crates/forhunt-output   writers: csv (EvtxECmd layout + ForhuntId), jsonl (full
                         fidelity), llm (compact); export::write_all for library users
 crates/forhunt          CLI binary `forhunt`: parse, stats, search, timeline, show,
                         hayabusa, sigma, checklist
-tools/evtx-gen          synthetic EVTX / NTFS / prefetch / registry / mail generator (fixtures, multi-GB corpus)
+tools/evtx-gen          synthetic EVTX / NTFS / prefetch / registry / mail / firewall generator (fixtures, multi-GB corpus)
 skill/                  Claude skill: SKILL.md, install scripts, references,
                         detection checklists (YAML + generated JSON index)
 ```

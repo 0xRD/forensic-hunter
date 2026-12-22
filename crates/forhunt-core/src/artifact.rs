@@ -1,5 +1,5 @@
 //! The extension point for artifact types (EVTX, `$MFT`, `$UsnJrnl:$J`, prefetch,
-//! registry hives and mailboxes today; LNK, jump lists, shellbags later).
+//! registry hives, mailboxes and firewall logs today; LNK, jump lists, shellbags later).
 //!
 //! An [`Artifact`] recognises a file and opens it as a [`Source`]. A source is
 //! split into independent *units* that the engine parses in parallel and
@@ -81,6 +81,11 @@ pub struct ParseOptions {
     pub key: Option<FileKey>,
     /// Registry: one event per key of each hive, on top of the known keys.
     pub registry_keys: bool,
+    /// Firewall logs: zone of the times that name none (UTC when unset).
+    pub log_tz: Option<jiff::tz::TimeZone>,
+    /// Firewall logs: year of the last line, when lines name none (guessed
+    /// from the file's date when unset).
+    pub log_year: Option<i16>,
 }
 
 pub trait Source: Send + Sync {
@@ -119,6 +124,12 @@ pub trait Artifact: Send + Sync {
     /// True if the file name alone suggests this artifact (used when walking
     /// directories, before opening anything).
     fn matches_name(&self, path: &Path) -> bool;
+    /// True if the name allows this artifact without telling it apart from
+    /// other files (`*.log`): a directory walk then reads the first bytes and
+    /// takes the file only if [`Artifact::sniff`] does.
+    fn maybe_name(&self, _path: &Path) -> bool {
+        false
+    }
     fn open(&self, path: &Path, opts: &ParseOptions) -> anyhow::Result<Arc<dyn Source>>;
 }
 
@@ -131,5 +142,7 @@ pub fn registry() -> Vec<Box<dyn Artifact>> {
         Box::new(crate::prefetch::PrefetchArtifact),
         Box::new(crate::registry::RegistryArtifact),
         Box::new(crate::mail::MailArtifact),
+        // Last: text, recognised by looking for known lines.
+        Box::new(crate::firewall::FirewallArtifact),
     ]
 }

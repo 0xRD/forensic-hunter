@@ -9,7 +9,13 @@ use forhunt_output::json;
 
 /// Payload fields that identify "who" and "from where" in suggestions.
 const USER_FIELDS: &[&str] = &["TargetUserName", "SubjectUserName", "User", "AccountName"];
-const IP_FIELDS: &[&str] = &["IpAddress", "SourceIp", "SourceAddress", "ClientAddress"];
+const IP_FIELDS: &[&str] = &[
+    "IpAddress",
+    "SourceIp",
+    "SourceAddress",
+    "ClientAddress",
+    "SrcIp",
+];
 const PROC_FIELDS: &[&str] = &["NewProcessName", "Image", "ProcessName"];
 
 #[derive(Debug, Default)]
