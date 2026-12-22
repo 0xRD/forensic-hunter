@@ -224,7 +224,8 @@ fn is_firewall_log(head: &[u8]) -> bool {
     let header = lines
         .clone()
         .next()
-        .is_none_or(|l| !l.contains(|c: char| c.is_ascii_digit()));
+        .is_none_or(|l| !l.contains(|c: char| c.is_ascii_digit()))
+        || catch_unwind(|| forhunt_netlog::is_export(&text)).unwrap_or(true);
     !header
         && lines
             .by_ref()
@@ -496,7 +497,7 @@ impl FirewallSource {
                 // An ICMP exchange without a number: nothing to look up.
                 let outbound = (id != u64::MAX).then(|| {
                     let openings = self.openings.get_or_init(|| Openings::read(&self.data));
-                    openings.outbound(r.get(F::Computer), id, at)
+                    openings.outbound(r, id, at)
                 });
                 match outbound.flatten() {
                     Some(true) => r.swap_ends(),
@@ -683,6 +684,36 @@ mod tests {
             got,
             [("10.0.0.5".into(), false), ("203.0.113.9".into(), true)]
         );
+    }
+
+    /// The same number on another connection, in a file that mixes devices or
+    /// after a restart, says nothing.
+    #[test]
+    fn asa_numbers_start_again() {
+        let text = "Mar 11 2024 08:00:00: %ASA-6-302013: Built outbound TCP connection 7 for \
+                    outside:203.0.113.9/443 (203.0.113.9/443) to inside:10.0.0.5/51000 (10.0.0.5/51000)\n\
+                    Mar 11 2024 09:00:00: %ASA-6-302014: Teardown TCP connection 7 for \
+                    outside:203.0.113.77/40000 to inside:10.0.0.8/3389 duration 0:01:00 bytes 900 TCP FINs\n";
+        let got = read(text.as_bytes(), &ParseOptions::default());
+        assert_eq!(got[0].2, "10.0.0.5");
+        assert_eq!(got[1].2, "203.0.113.77");
+    }
+
+    /// Tables and JSON that quote a firewall's lines are not its log.
+    #[test]
+    fn exports_are_not_logs() {
+        let asa = "%ASA-5-111009: User 'admin' executed cmd: show version";
+        for head in [
+            "Time (UTC+01:00),Host,Message",
+            ",Time,Message",
+            "sep=;\nTime;Host;Text",
+            "{\"a\":1}",
+        ] {
+            let t = format!("{head}\n2024-03-01 08:00:00,fw,{asa}\n");
+            assert!(!is_firewall_log(t.as_bytes()), "{head}");
+        }
+        let t = format!("Mar  1 2024 08:00:00 fw : {asa}\n");
+        assert!(is_firewall_log(t.as_bytes()));
     }
 
     #[test]

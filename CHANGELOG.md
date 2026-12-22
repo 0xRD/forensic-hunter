@@ -20,7 +20,7 @@ please open an issue with a few anonymised lines.
 - Rotated copies (`fw.log.1`, `pfirewall.log.old`), UTF-16 files and logs with NUL bytes are
   read. Compressed logs are not: a warning counts them.
 - Reviewed before release with several million mutated lines: a line cannot stop the run, and
-  text typed by a user (`%ASA-...`, `CEF:...`) cannot pass for another firewall's line.
+  text typed by a user (`%ASA-...`, `CEF:...`) cannot pass for another firewall's line, nor a name (`jfaillard`) for a verdict.
 
 Skill:
 - 32 firewall and VPN checks (FH-FW-001 to 032) and a reading guide
