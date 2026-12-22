@@ -11,7 +11,11 @@
 //! Files are read in 256 KiB units: a line belongs to the unit it starts in.
 //! Event ids are `<file key>:<byte offset of the line>`. A line of a
 //! recognised file that no parser understands becomes an [`EID_OTHER`] event
-//! holding its text: nothing is dropped.
+//! holding its text: nothing is dropped but the `#Fields:` lines that name
+//! the columns of the Windows firewall's log.
+//!
+//! UTF-16 files, and those whose lines end with a lone carriage return, are
+//! converted in memory when opened: offsets are then those of the UTF-8 text.
 
 mod classify;
 mod conn;
@@ -24,7 +28,7 @@ use std::sync::{Arc, OnceLock};
 
 use anyhow::Context;
 use forhunt_netlog::time::Stamp;
-use forhunt_netlog::{Conn, F};
+use forhunt_netlog::{Conn, F, Record};
 
 use crate::artifact::{Artifact, ParseOptions, Sink, Source, UnitReport};
 use crate::event::{EventView, Field, Val};
@@ -108,19 +112,110 @@ fn scope(ip: &str) -> Option<&'static str> {
     Some(if internal { "internal" } else { "external" })
 }
 
-/// `line` as text, without its end.
+/// `line` as text, without its end nor the NUL bytes that a crash or a
+/// rotation leaves in a log.
 fn clean(line: &[u8]) -> Cow<'_, str> {
+    if memchr::memchr(0, line).is_some() {
+        let kept: Vec<u8> = line.iter().copied().filter(|b| *b != 0).collect();
+        let text = String::from_utf8_lossy(kept.trim_ascii_end()).into_owned();
+        return Cow::Owned(text);
+    }
     String::from_utf8_lossy(line.trim_ascii_end())
+}
+
+/// One line through the vendors' parsers. A line that makes one fail is a
+/// line nobody understands: it must cost neither its file nor the others.
+fn read_line(line: &str) -> Option<Record> {
+    catch_unwind(|| forhunt_netlog::parse(line)).unwrap_or_default()
+}
+
+/// The lines that name the columns of `pfirewall.log`, or its version.
+fn is_column_header(line: &str) -> bool {
+    ["#Version:", "#Software:", "#Time Format:", "#Fields:"]
+        .iter()
+        .any(|p| line.trim_start_matches('\u{feff}').starts_with(p))
+}
+
+/// How the bytes of a text file must be converted before its lines are read.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Encoding {
+    Utf16Le,
+    Utf16Be,
+    /// Lines end with a lone `\r`.
+    Cr,
+}
+
+/// `None`: read as it is.
+fn encoding(head: &[u8]) -> Option<Encoding> {
+    match head {
+        [0xFF, 0xFE, ..] => return Some(Encoding::Utf16Le),
+        [0xFE, 0xFF, ..] => return Some(Encoding::Utf16Be),
+        _ => {}
+    }
+    // Without a mark: every other byte of ASCII text is zero.
+    let pairs = &head[..head.len().min(512) & !1];
+    if pairs.len() >= 32 {
+        let zeros = |at: usize| {
+            pairs
+                .iter()
+                .skip(at)
+                .step_by(2)
+                .filter(|b| **b == 0)
+                .count()
+        };
+        let (even, odd, most) = (zeros(0), zeros(1), pairs.len() / 2 * 9 / 10);
+        if odd >= most && even == 0 {
+            return Some(Encoding::Utf16Le);
+        }
+        if even >= most && odd == 0 {
+            return Some(Encoding::Utf16Be);
+        }
+    }
+    (memchr::memchr(b'\n', head).is_none()
+        && memchr::memchr(b'\r', head.trim_ascii_end()).is_some())
+    .then_some(Encoding::Cr)
+}
+
+fn convert(bytes: &[u8], e: Encoding) -> Vec<u8> {
+    let read: fn([u8; 2]) -> u16 = match e {
+        Encoding::Utf16Le => u16::from_le_bytes,
+        Encoding::Utf16Be => u16::from_be_bytes,
+        Encoding::Cr => {
+            return bytes
+                .iter()
+                .map(|b| if *b == b'\r' { b'\n' } else { *b })
+                .collect();
+        }
+    };
+    let units = bytes.chunks_exact(2).map(|c| read([c[0], c[1]]));
+    char::decode_utf16(units)
+        .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .skip_while(|c| *c == '\u{feff}')
+        .collect::<String>()
+        .into_bytes()
 }
 
 /// True if one of the first lines is a firewall's or a VPN's. One is enough:
 /// a syslog server mixes them with the lines of other programs.
 fn is_firewall_log(head: &[u8]) -> bool {
-    if head.contains(&0) {
+    let converted;
+    let head = match encoding(head) {
+        Some(e) => {
+            converted = convert(head, e);
+            &converted
+        }
+        None => head,
+    };
+    // A program or a database, whatever text it holds.
+    let control = head
+        .iter()
+        .filter(|b| **b < 0x20 && !matches!(**b, 0 | b'\t' | b'\r' | b'\n' | 0x1B))
+        .count();
+    if control * 50 > head.len() {
         return false;
     }
-    let text = String::from_utf8_lossy(head);
-    if forhunt_netlog::sniff(&text) {
+    let text = clean(head);
+    if catch_unwind(|| forhunt_netlog::sniff(&text)).unwrap_or_default() {
         return true;
     }
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
@@ -134,7 +229,23 @@ fn is_firewall_log(head: &[u8]) -> bool {
         && lines
             .by_ref()
             .take(SNIFF_LINES)
-            .any(|l| forhunt_netlog::parse(l).is_some())
+            .any(|l| read_line(l).is_some())
+}
+
+/// The name of a log without what rotation and copies add to it:
+/// `traffic.log.1`, `traffic.log-20240311`, `pfirewall.log.old`.
+fn unrotated(name: &str) -> &str {
+    let mut base = name;
+    loop {
+        let mut b = base.trim_end_matches(|c: char| c.is_ascii_digit() || c == '-' || c == '.');
+        for end in [".old", ".bak", ".orig", ".prev"] {
+            b = b.strip_suffix(end).unwrap_or(b);
+        }
+        if b.len() == base.len() {
+            return base;
+        }
+        base = b;
+    }
 }
 
 pub struct FirewallArtifact;
@@ -155,8 +266,7 @@ impl Artifact for FirewallArtifact {
             return false;
         };
         let name = name.to_string_lossy().to_ascii_lowercase();
-        // Rotated logs: `traffic.log.1`, `traffic.log-20240311`.
-        let base = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '-' || c == '.');
+        let base = unrotated(&name);
         match base.rsplit_once('.') {
             Some((_, ext)) => EXTENSIONS.contains(&ext),
             None => matches!(base, "syslog" | "messages"),
@@ -233,19 +343,34 @@ impl FirewallSource {
         let key = opts
             .key
             .unwrap_or_else(|| FileKey::from_samples(len, &head, tail.as_deref()));
+        let converted = encoding(&head[..head.len().min(8192)]);
+        drop((head, tail));
+        let data = match converted {
+            Some(e) => Data::Owned(convert(&data.read(0, len as usize)?, e)),
+            None => data,
+        };
+        let len = data.len();
+        let head = data.read(0, sample)?;
+        let tail = data.read(len.saturating_sub(sample as u64), sample)?;
         let modified = modified.unwrap_or_else(jiff::Timestamp::now).as_second();
         let tz = opts.log_tz.clone().unwrap_or(jiff::tz::TimeZone::UTC);
 
         // The first and last lines say what the clock must guess.
+        // (any line: those of other programs get their date the same way).
         let stamps = |bytes: &[u8]| -> Vec<Stamp> {
             bytes
                 .split(|&b| b == b'\n')
-                .filter_map(|l| forhunt_netlog::parse(&clean(l))?.stamp)
+                .filter_map(|l| {
+                    let l = clean(l);
+                    match read_line(&l) {
+                        Some(r) => r.stamp,
+                        None => forhunt_netlog::text::header(&l).stamp,
+                    }
+                })
                 .collect()
         };
         let mut seen = stamps(&head[..head.len().min(16 * 1024)]);
-        let from = tail.as_deref().unwrap_or(&head);
-        let last = stamps(&from[from.len().saturating_sub(16 * 1024)..]).pop();
+        let last = stamps(&tail[tail.len().saturating_sub(16 * 1024)..]).pop();
         seen.extend(last);
         let no_zone = seen.iter().any(|s| s.offset.is_none());
         let no_year = seen.iter().any(|s| !s.year);
@@ -258,7 +383,15 @@ impl FirewallSource {
                 .as_second(),
             None => modified,
         };
-        let end = last.map_or(latest, |s| s.with_year(latest).utc());
+        let end = last.map_or(latest, |s| {
+            // `--log-year` is the year the device wrote, in its own zone.
+            let offset = s.offset.filter(|_| opts.log_year.is_some());
+            let s = Stamp {
+                offset: s.offset.filter(|_| offset.is_none()),
+                ..s
+            };
+            s.with_year(latest).utc() - i64::from(offset.unwrap_or(0))
+        });
         let mut warnings = Vec::new();
         if no_zone && opts.log_tz.is_none() {
             warnings.push(
@@ -312,7 +445,15 @@ impl FirewallSource {
                 let stop = memchr::memchr(b'\n', &raw[off..]).map(|p| off + p);
                 let line = &raw[off..stop.unwrap_or(raw.len())];
                 let at = from + off as u64;
-                if !line.trim_ascii().is_empty() {
+                if !line.iter().all(|b| b.is_ascii_whitespace() || *b == 0) {
+                    let first = line.iter().find(|b| !matches!(b, 0 | 0xEF | 0xBB | 0xBF));
+                    if first == Some(&b'#') && is_column_header(&clean(line)) {
+                        match stop {
+                            Some(p) => off = p + 1,
+                            None => break,
+                        }
+                        continue;
+                    }
                     rep.records += 1;
                     if stop.is_none() && from + (raw.len() as u64) < self.data.len() {
                         rep.bad_records += 1;
@@ -330,7 +471,7 @@ impl FirewallSource {
 
     fn emit(&self, line: &[u8], at: u64, sink: &mut dyn Sink) {
         let text = clean(line);
-        let mut rec = forhunt_netlog::parse(&text);
+        let mut rec = read_line(&text);
         let eid = rec.as_ref().map_or(EID_OTHER, classify::event_id);
         // A line of another program still has the syslog server's date and host.
         let header = forhunt_netlog::text::header(&text);
@@ -395,10 +536,23 @@ impl FirewallSource {
         if let Some(r) = rec {
             provider = r.product_name().to_string();
             computer = r.get(F::Computer).to_string();
-            fields.extend(r.extra.into_iter().map(|(name, value)| Field {
-                name: Cow::Owned(name),
-                value: Val::Str(Cow::Owned(value)),
-            }));
+            // A vendor's own field can be named like one of ours, or come
+            // twice: `Protocol`, then `Protocol_2`.
+            for (name, value) in r.extra {
+                let taken = |n: &str| fields.iter().any(|f: &Field| f.name == n);
+                let name = if taken(&name) {
+                    (2..)
+                        .map(|i| format!("{name}_{i}"))
+                        .find(|n| !taken(n))
+                        .unwrap_or(name)
+                } else {
+                    name
+                };
+                fields.push(Field {
+                    name: Cow::Owned(name),
+                    value: Val::Str(Cow::Owned(value)),
+                });
+            }
         }
         sink.event(&EventView {
             id: EventRef {
@@ -554,6 +708,9 @@ mod tests {
             "traffic.log-20240311",
             "X.SYSLOG",
             "messages",
+            "pfirewall.log.old",
+            "fw.log.1.old",
+            "fw.log.bak",
         ] {
             assert!(a.maybe_name(Path::new(n)), "{n}");
         }
@@ -585,5 +742,144 @@ mod tests {
         }
         let want: Vec<u64> = (0..n as u64).map(|i| i * line.len() as u64).collect();
         assert_eq!(ids, want);
+    }
+
+    /// `(event id, time, message or source)` of each line.
+    fn read(bytes: &[u8], opts: &ParseOptions) -> Vec<(u32, String, String)> {
+        let s = FirewallSource::from_bytes("a.log".into(), bytes.into(), opts).unwrap();
+        let mut got = Vec::new();
+        for u in 0..s.units() {
+            let rep = s.parse_unit(u, &mut |ev: &EventView<'_>| {
+                let v = |n| ev.field(n).map(|v| v.as_str().to_string());
+                let mut names: Vec<_> = ev.fields.iter().map(|f| f.name.clone()).collect();
+                names.sort_unstable();
+                names.dedup();
+                assert_eq!(names.len(), ev.fields.len(), "a name twice");
+                let what = v("SrcIp").or(v("Message")).unwrap_or_default();
+                got.push((ev.event_id, ev.ts.iso()[..19].to_string(), what));
+            });
+            assert!(!rep.bad_unit);
+        }
+        got
+    }
+
+    fn ids(lines: &[&str]) -> Vec<u32> {
+        read(lines.join("\n").as_bytes(), &ParseOptions::default())
+            .into_iter()
+            .map(|e| e.0)
+            .collect()
+    }
+
+    const DROP: &str =
+        "2024-03-01 08:00:00 DROP TCP 203.0.113.9 192.0.2.1 4000 22 60 S 1 0 1 - - - RECEIVE 4";
+
+    /// UTF-16 with and without its mark, lone carriage returns, NUL bytes,
+    /// the lines that name the columns.
+    #[test]
+    fn text_as_windows_writes_it() {
+        let text = format!(
+            "#Version: 1.5\r\n#Software: Microsoft Windows Firewall\r\n#Fields: date time action\r\n\r\n{DROP}\r\n{DROP}\r\n"
+        );
+        let want = vec![
+            (
+                EID_DENIED,
+                "2024-03-01T08:00:00".into(),
+                "203.0.113.9".into()
+            );
+            2
+        ];
+        let le: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let be: Vec<u8> = text.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        let mut nul = vec![0u8; 700];
+        nul.extend(text.as_bytes());
+        nul.extend([0; 50]);
+        for bytes in [
+            text.clone().into_bytes(),
+            [&[0xFF, 0xFE], &*le].concat(),
+            [&[0xFE, 0xFF], &*be].concat(),
+            le,
+            be,
+            text.replace("\r\n", "\r").into_bytes(),
+            nul,
+        ] {
+            assert!(is_firewall_log(&bytes));
+            assert_eq!(read(&bytes, &ParseOptions::default()), want);
+        }
+        assert!(!is_firewall_log(&[0; 8192]));
+        assert!(!is_firewall_log(
+            &(0..=255).cycle().take(8192).collect::<Vec<u8>>()
+        ));
+        let mut program = vec![1u8; 4000];
+        program.extend(format!("\n{DROP}\n").as_bytes());
+        assert!(!is_firewall_log(&program));
+    }
+
+    /// One line no parser survives costs neither the file nor its neighbours.
+    #[test]
+    fn a_strange_line_is_an_event() {
+        let odd =
+            "2024-03-01 08:00:01 - ive - [203.0.113.9] x(y)[z] - aaéaaaa: (Users)[] - Login failed";
+        assert_eq!(ids(&[DROP, odd, "hello", DROP])[..2], [2, 31]);
+        assert_eq!(ids(&[DROP, odd, "hello", DROP])[2..], [99, 2]);
+    }
+
+    #[test]
+    fn years_and_zones() {
+        let year = |y| ParseOptions {
+            log_year: Some(y),
+            ..ParseOptions::default()
+        };
+        // The last line is another program's: it dates the file all the same.
+        let line = |d: &str| {
+            format!(
+                "{d} gw kernel: IN=eth0 OUT= SRC=203.0.113.5 DST=192.0.2.1 PROTO=TCP SPT=1 DPT=2"
+            )
+        };
+        let text = format!(
+            "{}\n{}\nJan  9 00:00:00 gw sshd[1]: hello\n",
+            line("Dec 30 23:00:00"),
+            line("Jan  4 00:00:00")
+        );
+        let times: Vec<String> = read(text.as_bytes(), &year(2024))
+            .into_iter()
+            .map(|e| e.1)
+            .collect();
+        assert_eq!(
+            times,
+            [
+                "2023-12-30T23:00:00",
+                "2024-01-04T00:00:00",
+                "2024-01-09T00:00:00"
+            ]
+        );
+        // Already next year in UTC: `--log-year` is the device's.
+        let asa = "Dec 31 23:30:00.000 EST: %ASA-4-401004: Shunned packet: 203.0.113.9 ==> 192.0.2.1 on interface outside";
+        assert_eq!(
+            read(asa.as_bytes(), &year(2024))[0].1,
+            "2025-01-01T04:30:00"
+        );
+    }
+
+    /// A user called administrator is no administrator of the device.
+    #[test]
+    fn administrators_and_users() {
+        let asa = |m: &str| format!("Mar  1 2024 08:00:00 fw1 : %ASA-{m}");
+        let user = [
+            asa("6-716001: Group <G> User <administrator> IP <203.0.113.9> WebVPN session started."),
+            asa("4-722051: Group <G> User <administrator> IP <203.0.113.9> IPv4 Address <10.9.9.9> IPv6 address <::> assigned to session"),
+            asa("6-113005: AAA user authentication Rejected : reason = AAA failure : server = 10.1.1.1 : user = administrator : user IP = 203.0.113.9"),
+            "2024-03-01 08:00:01 - ive - [203.0.113.9] administrator(Users)[] - AUT24327: Primary authentication failed for administrator/LDAP from 203.0.113.9".into(),
+        ];
+        let got = ids(&user.iter().map(String::as_str).collect::<Vec<_>>());
+        assert!(got.iter().all(|e| (20..40).contains(e)), "{got:?}");
+        assert_eq!(got[2..], [EID_AUTH_FAILED, EID_AUTH_FAILED]);
+        let admin = [
+            asa("6-605005: Login permitted from 10.1.1.9/5000 to inside:10.1.1.1/ssh for user \"administrator\""),
+            "1,2021/08/10 12:00:00,0072,SYSTEM,general,2561,2021/08/10 12:00:01,,general,,0,0,general,informational,\"User admin logged in via Web from 203.0.113.9 using https\",12,0x0".into(),
+            r#"id=firewall sn=0000 time="2024-03-02 09:15:30" fw=203.0.113.1 pri=5 c=16 m=30 msg="Administrator login denied due to bad credentials" n=1 usr="admin" src=203.0.113.9:4000:X1 dst=203.0.113.1:443:X1 proto=tcp/https"#.into(),
+            r#"date=2023-05-01 time=10:00:00 devname="FG" devid="FGT60" logid="0100032001" type="event" subtype="system" vd="root" logdesc="Admin login successful" user="administrator" ui="https(203.0.113.9)" action="login" status="success" msg="Administrator administrator logged in successfully from https(203.0.113.9)""#.into(),
+        ];
+        let got = ids(&admin.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(got, [40, 40, 41, 40]);
     }
 }

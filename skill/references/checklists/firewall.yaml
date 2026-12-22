@@ -239,10 +239,10 @@ checks:
       - 40
       - 42
       - 50
-    keywords: any value matches no logging|logging (disable|off)|log\.(setting|syslogd|fortianalyzer|disk)|log-settings|(clear|delet|eras|purg)\w* .{0,30}\blogs?\b|\blogs?\b.{0,30}(cleared|deleted|erased|purged)
+    keywords: any value matches no logging|logging (disable|off)|log\.(setting|syslogd|fortianalyzer|disk)|log-settings|clear logging|(delete|deactivate) system syslog|(clear|delet|eras|purg)\w* .{0,30}\blogs?\b|\blogs?\b.{0,30}(cleared|deleted|erased|purged)
     condition: selection and keywords
   forhunt:
-  - forhunt search <paths> -c Firewall -e 40,42,50 --regex 'no logging|logging (disable|off)|log\.(setting|syslogd|fortianalyzer|disk)|log-settings|(clear|delet|eras|purg)\w* .{0,30}\blogs?\b|\blogs?\b.{0,30}(cleared|deleted|erased|purged)' --format llm
+  - forhunt search <paths> -c Firewall -e 40,42,50 --regex 'no logging|logging (disable|off)|log\.(setting|syslogd|fortianalyzer|disk)|log-settings|clear logging|(delete|deactivate) system syslog|(clear|delet|eras|purg)\w* .{0,30}\blogs?\b|\blogs?\b.{0,30}(cleared|deleted|erased|purged)' --format llm
   pivots:
   - 'A silence in the device''s events after it: compare with timeline'
   - The copy held by the syslog server or SIEM, which the change does not erase
@@ -587,9 +587,15 @@ checks:
       SrcScope: internal
       DstScope: external
       BytesSent|gte: 104857600
-    condition: selection
+    selection_total:
+      EventID: 1
+      SrcScope: internal
+      DstScope: external
+      Bytes|gte: 104857600
+    condition: 1 of selection*
   forhunt:
   - forhunt search <paths> -c Firewall -e 1 -f SrcScope=internal -f DstScope=external -f BytesSent>=104857600 --format llm
+  - forhunt search <paths> -c Firewall -e 1 -f SrcScope=internal -f DstScope=external -f Bytes>=104857600 --format llm
   pivots:
   - 'Sum BytesSent per SrcIp and DstIp: exfiltration is often split into many sessions'
   - Archives created on the host before it (FH-FS and FH-COLL checks), then who owns DstIp
@@ -600,7 +606,7 @@ checks:
   - https://attack.mitre.org/techniques/T1048/
   - https://attack.mitre.org/techniques/T1567/002/
   verified: false
-  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read. 100 MB per session is a starting point. BytesSent is what the source sent.
+  notes: Field names and event ids come from forhunt's own parsers (D-072). ATT&CK ids checked against the mitre/cti bundle on 2026-12-22; the pages themselves were not re-read. 100 MB per session is a starting point. BytesSent is what the source sent. Cisco ASA logs only the total of both ways (Bytes); the second query covers it, and also returns large downloads.
 - id: FH-FW-020
   title: File sharing service contacted
   tactic: firewall

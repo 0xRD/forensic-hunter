@@ -9,7 +9,7 @@ use std::hash::{BuildHasher, RandomState};
 
 use forhunt_netlog::Conn;
 
-use super::{MAX_LINE, UNIT_BYTES, clean};
+use super::{MAX_LINE, UNIT_BYTES, clean, read_line};
 use crate::io::Data;
 
 /// `(device and connection, offset of the opening, outbound)`, sorted.
@@ -44,7 +44,7 @@ impl Openings {
                 let end = memchr::memchr(b'\n', &raw[hit..whole]).map_or(whole, |p| hit + p);
                 from = end;
                 let line = clean(&raw[start..end]);
-                if let Some(r) = forhunt_netlog::parse(&line)
+                if let Some(r) = read_line(&line)
                     && let Some(Conn::Built(id, outbound)) = r.conn
                 {
                     let host = r.get(forhunt_netlog::F::Computer);
