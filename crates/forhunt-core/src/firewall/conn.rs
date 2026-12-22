@@ -7,7 +7,7 @@
 
 use std::hash::{BuildHasher, RandomState};
 
-use forhunt_netlog::Conn;
+use forhunt_netlog::{Conn, F, Record};
 
 use super::{MAX_LINE, UNIT_BYTES, clean, read_line};
 use crate::io::Data;
@@ -47,8 +47,7 @@ impl Openings {
                 if let Some(r) = read_line(&line)
                     && let Some(Conn::Built(id, outbound)) = r.conn
                 {
-                    let host = r.get(forhunt_netlog::F::Computer);
-                    let k = o.key(host, id);
+                    let k = o.key(&r, id);
                     o.list.push((k, at + start as u64, outbound));
                 }
             }
@@ -58,13 +57,20 @@ impl Openings {
         o
     }
 
-    fn key(&self, host: &str, id: u64) -> u64 {
-        self.hash.hash_one((host, id))
+    /// Numbers start again when a device does, and a file can mix devices
+    /// without their names: the two ends are part of the key, in any order.
+    fn key(&self, r: &Record, id: u64) -> u64 {
+        let mut ends = [
+            (r.get(F::SrcIp), r.get(F::SrcPort)),
+            (r.get(F::DstIp), r.get(F::DstPort)),
+        ];
+        ends.sort_unstable();
+        self.hash.hash_one((r.get(F::Computer), id, ends))
     }
 
     /// Direction of the last opening of connection `id` before `offset`.
-    pub(super) fn outbound(&self, host: &str, id: u64, offset: u64) -> Option<bool> {
-        let k = self.key(host, id);
+    pub(super) fn outbound(&self, r: &Record, id: u64, offset: u64) -> Option<bool> {
+        let k = self.key(r, id);
         let i = self.list.partition_point(|e| (e.0, e.1) < (k, offset));
         let e = self.list[..i].last()?;
         (e.0 == k).then_some(e.2)

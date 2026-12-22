@@ -23,12 +23,12 @@ macro_rules! patterns {
 patterns! {
     /// The device's own administrators, not its users. The numbers are Cisco
     /// ASA messages (SSH, telnet, ASDM logins).
-    ADMIN = r"^administrator\b|\b(zone|device|system|local|firewall) administrator\b|administrator (\S+ )?(login|log(ged)? ?(in|on|out|off)|authenticat|session)|\blogged (in|out) (via|from) (web|cli|console|ssh|telnet|api|panorama)\b|admin(istrative)? login|management user|web ?ui|webconfigurator|\bwsm user|event/system|event/(gui|cli)|smartconsole|expert shell|web_api|console login|\b60500[45]\b|\b61110[1-3]\b";
+    ADMIN = r"^administrator\b|\b(zone|device|system|local|firewall) administrator\b|administrator (\S+ )?(login|log(ged)? ?(in|on|out|off)|authenticat|session)|\blogged (in|out) (via|from) (web|cli|console|ssh|telnet|api|panorama)\b|admin(istrative)? login|management user|web ?ui|webconfigurator|\bwsm user|event/system|event/(gui|cli)|smartconsole|expert shell|web_api|console login|\b10903[34]\b|\b60500[45]\b|\b61110[1-3]\b";
     /// `user administrator`, `for administrator`: a name, not a role.
     NAMED = r#"\b(user|username|uname|for|account)\b\s*[=:]?\s*['"<]?administrator\b"#;
     CLOSED = r"tunnel-down|disconnect|terminated|session_terminate|log(ged)?[ _-]?(out|off)|has been deleted|vpn session closed|tunnel closed|ssl-exit|lost connection|inactivity timer|\b602304\b";
     /// A session or a tunnel opened, not a step on the way.
-    OPENED = r"tunnel-up|(tunnel|phase|connection|session) (established|started|opened|up)\b|parent session started|sa up\b|logged in|login successful|\blogin success|\bsslvpn login\b|vpn_connect\b|has been created|session created|phase 2 completed|negotiation complete|kmd_pm_sa_established|gateway-connected|gateway-(setup|switch)|peer connection initiated|' connected$|\b602303\b";
+    OPENED = r"tunnel-up|(tunnel|phase|connection|session) (established|started|opened|up)\b|parent session started|sa up\b|logged in|login successful|\blogin success|\bsslvpn login\b|vpn_connect\b|has been created|session created|phase 2 completed|negotiation complete|kmd_pm_sa_established|gateway-connected|gateway-(setup|switch)|peer connection initiated|' (- )?connected$|\b602303\b";
     AUTHENTICATED = r"authenticat|gateway-auth|gw-auth|portal-auth|auth_success|login";
     LOGIN = r"log(ged)?[ -]?(in|on)\b|\blogin\b";
     /// Commands that change nothing, and the bookkeeping around sessions.
