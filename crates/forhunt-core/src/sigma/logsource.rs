@@ -50,6 +50,26 @@ const PS: &[&str] = &[
 const PS_CLASSIC: &[&str] = &["Windows PowerShell"];
 const DEFENDER: &[&str] = &["Microsoft-Windows-Windows Defender/Operational"];
 
+const FIREWALL: &[&str] = &["Firewall"];
+
+/// `category: firewall`: the field names of the Sigma taxonomy, on the logs of
+/// any vendor.
+const FW: Variant = Variant {
+    channels: FIREWALL,
+    eids: &[],
+    renames: &[
+        ("src_ip", "SrcIp"),
+        ("src_port", "SrcPort"),
+        ("dst_ip", "DstIp"),
+        ("dst_port", "DstPort"),
+        ("action", "Action"),
+        ("username", "User"),
+    ],
+    values: &[],
+    extra: None,
+    device_paths: &[],
+};
+
 const INTEGRITY: &[(&str, &str)] = &[
     ("Untrusted", "S-1-16-0"),
     ("Low", "S-1-16-4096"),
@@ -157,6 +177,7 @@ fn category(c: &str) -> Option<Vec<Variant>> {
         "ps_classic_start" => vec![v(PS_CLASSIC, &[400])],
         "ps_classic_provider_start" => vec![v(PS_CLASSIC, &[600])],
         "ps_classic_script" => vec![v(PS_CLASSIC, &[800])],
+        "firewall" => vec![FW],
         // Generic antivirus fields, as Defender names them.
         "antivirus" => vec![Variant {
             renames: &[("Signature", "Threat Name"), ("Filename", "Path")],
@@ -257,6 +278,7 @@ fn forhunt_service(s: &str) -> Option<&'static [&'static str]> {
         "mft" => &["MFT"],
         "usnjrnl" | "usn" => &["UsnJrnl"],
         "mail" => &["Mail"],
+        "firewall" | "vpn" => FIREWALL,
         _ => return None,
     })
 }
@@ -369,6 +391,10 @@ mod tests {
             panic!()
         };
         assert_eq!(v[0].channels, &["Prefetch"]);
+        let Mapped::Variants(v) = map(None, &s(&["firewall"]), &[]) else {
+            panic!()
+        };
+        assert_eq!(v[0].channels, &["Firewall"]);
         // Lists: any of them.
         let Mapped::Variants(v) = map(Some("windows"), &s(&["ps_module", "ps_script"]), &[]) else {
             panic!()

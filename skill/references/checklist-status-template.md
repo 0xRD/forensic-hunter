@@ -420,6 +420,43 @@ Case: <name>  Evidence: <path>  Analyst: <name>  Started: <UTC time>
 | FH-MAIL-007 | Archives or mail stores leaving by mail | Mail 2 |  |  |
 | FH-MAIL-008 | Inventory of unsent drafts | Mail 1 |  |  |
 
+## Firewall and VPN (perimeter)
+
+| Id | Check | Source | Status | Evidence / reason |
+|---|---|---|---|---|
+| FH-FW-001 | Failed VPN and portal logins (guessing, spraying) | Firewall 22,31 |  |  |
+| FH-FW-002 | VPN sessions opened from outside: account and source review | Firewall 20,30 |  |  |
+| FH-FW-003 | VPN or portal login with a generic, default or service account | Firewall 20,30 |  |  |
+| FH-FW-004 | Administrator login to the appliance from an external address | Firewall 40 |  |  |
+| FH-FW-005 | Failed administrator logins on the appliance | Firewall 41 |  |  |
+| FH-FW-006 | Configuration changed: inventory | Firewall 42 |  |  |
+| FH-FW-007 | Account created or changed on the appliance | Firewall 42 |  |  |
+| FH-FW-008 | Logging disabled, redirected or cleared | Firewall 40,42,50 |  |  |
+| FH-FW-009 | Filtering, NAT or publication rule changed | Firewall 42 |  |  |
+| FH-FW-010 | Configuration exported or copied off the appliance | Firewall 40,42,50 |  |  |
+| FH-FW-011 | Exploit attempts on the VPN portal or appliance | Firewall 3,10,11,1,2 |  |  |
+| FH-FW-012 | Threat detected and not blocked | Firewall 10 |  |  |
+| FH-FW-013 | Threat detected from an internal host | Firewall 10 |  |  |
+| FH-FW-014 | Threat detections: inventory | Firewall 10 |  |  |
+| FH-FW-015 | Administration service reached from the Internet | Firewall 1 |  |  |
+| FH-FW-016 | Internal connections to administration ports across zones | Firewall 1 |  |  |
+| FH-FW-017 | Internal host denied towards many internal addresses or ports | Firewall 2 |  |  |
+| FH-FW-018 | Internal host denied towards the Internet | Firewall 2 |  |  |
+| FH-FW-019 | Large upload to an external address | Firewall 1 |  |  |
+| FH-FW-020 | File sharing service contacted | Firewall 1,3,11 |  |  |
+| FH-FW-021 | Remote access or tunnelling tool on the network | Firewall 1,2,3,11 |  |  |
+| FH-FW-022 | Anonymiser or Tor traffic | Firewall 1,2,3,10,11 |  |  |
+| FH-FW-023 | Allowed outbound connection on a port common in attack tools | Firewall 1 |  |  |
+| FH-FW-024 | Internal host sends SMB, LDAP or RDP to the Internet | Firewall 1 |  |  |
+| FH-FW-025 | DNS sent straight to external resolvers | Firewall 1 |  |  |
+| FH-FW-026 | Clear-text transfer to an external address | Firewall 1 |  |  |
+| FH-FW-027 | Web request to a malicious or suspicious category | Firewall 10,11 |  |  |
+| FH-FW-028 | Executable, script or bare address requested | Firewall 1,3,11 |  |  |
+| FH-FW-029 | Cryptocurrency mining | Firewall 1,2,3,10,11 |  |  |
+| FH-FW-030 | Tunnelling protocol through the firewall | Firewall 1 |  |  |
+| FH-FW-031 | Appliance restarted, crashed or its firmware changed | Firewall 40,42,50 |  |  |
+| FH-FW-032 | Lines forhunt did not understand | Firewall 99 |  |  |
+
 ## Summary
 
 | Tactic | HIT | NO_HIT | NOT_APPLICABLE | LOG_SOURCE_MISSING |
@@ -440,3 +477,4 @@ Case: <name>  Evidence: <path>  Analyst: <name>  Started: <UTC time>
 | prefetch |  |  |  |  |
 | registry |  |  |  |  |
 | mail |  |  |  |  |
+| firewall |  |  |  |  |

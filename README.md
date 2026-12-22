@@ -1,7 +1,8 @@
 # Forensic Hunter
 
 **`forhunt`**: a very fast, single-binary Windows forensic toolkit for event
-logs (EVTX), NTFS metadata (`$MFT`, `$UsnJrnl:$J`), prefetch, registry hives and Outlook mailboxes,
+logs (EVTX), NTFS metadata (`$MFT`, `$UsnJrnl:$J`), prefetch, registry hives, Outlook mailboxes
+and the firewall / VPN logs of the main vendors,
 built to be driven by
 an LLM with a limited context window, plus a
 **Claude skill** that turns Claude into a systematic, checklist-driven Windows
@@ -39,6 +40,9 @@ for the picture.
   attachment (with SHA-256) and contact: sender, recipients with blind copies,
   links, body as text, headers, and drafts. Compressed and encrypted stores are
   read, and a mailbox of any size stays out of memory.
+- **Firewall and VPN logs (beta)**: Fortinet, Palo Alto, Cisco, Check Point, Sophos,
+  Stormshield and [more](#supported-firewalls-and-vpns), with one set of event
+  ids and field names for all, in the same timeline as the hosts.
 - **Sigma detection built in**: `forhunt sigma` runs Yamato Security's
   hayabusa-rules (4,600+ Sigma and Hayabusa rules) and your own over every
   artifact, in one pass: no Hayabusa binary. Rules are picked per channel
@@ -112,6 +116,7 @@ forhunt search  ./evidence -f ExePath~winscp             # one program across pr
 forhunt search  ./evidence -c Registry -e 11             # services
 forhunt search  ./evidence -c Mail -e 1 -r 'Urls=.'      # mail with links
 forhunt search  ./evidence -c UsnJrnl -e 2               # file deletions ($J)
+forhunt search  ./evidence -c Firewall -e 40-43          # what was done on the firewall
 ```
 
 Filters:
@@ -129,7 +134,8 @@ Filters:
 - `--limit N` (the `llm` format stops at 200 by default; `0` = all).
 
 Common options: `--fields a,b` (`llm`: keep only these fields), `--threads`,
-`--no-progress`, `--tz Europe/Paris` (display only), `--strict`,
+`--no-progress`, `--tz Europe/Paris` (display only), `--log-tz` / `--log-year`
+(firewall lines without a zone or a year), `--strict`,
 `--checksums`, `-q`.
 Paths may be files, directories (recursive) or globs; any number of them, from
 any number of endpoints. Results are concatenated into one output by default
@@ -154,6 +160,50 @@ fully qualified names of one host, leftover files in an `-O` folder.
 
 Exit codes: 0 ok, 1 error, 2 usage, 3 no readable input, 4 corrupt input with `--strict`.
 Full reference: [skill/references/forhunt.md](skill/references/forhunt.md).
+
+## Supported firewalls and VPNs
+
+> **Beta.** The parsers were written from vendor formats and public sample logs, not
+> yet from many production ones. If a line is missing, misread or left as event 99,
+> please [open an issue](https://github.com/0xRD/forensic-hunter/issues/new?title=Firewall%20log%3A%20)
+> with the vendor, the product and its version, and a few lines. Issues are public:
+> replace real addresses, names and serial numbers first.
+
+| Vendor | Products | Log formats | VPN |
+|---|---|---|---|
+| Fortinet | FortiGate | key=value, CSV, CEF | IPsec, SSL VPN |
+| Palo Alto Networks | PAN-OS firewalls, Panorama | syslog CSV, CEF, LEEF | GlobalProtect |
+| Cisco | ASA, Firepower / FTD, Meraki MX | syslog | AnyConnect / Secure Client, IPsec |
+| Check Point | Quantum gateways | Log Exporter syslog, CEF, LEEF | Mobile Access, IPsec |
+| Juniper | SRX | structured and plain syslog | IPsec |
+| Sophos | Firewall (XG / XGS), UTM | key=value | SSL VPN, IPsec |
+| SonicWall | SonicOS firewalls, SMA 100 | key=value, CEF | SSL VPN, IPsec |
+| Stormshield | SNS | key=value (syslog or the appliance's own files) | SSL VPN, IPsec |
+| WatchGuard | Firebox | syslog, LEEF | SSL VPN, IPsec |
+| Forcepoint | NGFW | CEF, LEEF | |
+| Ivanti / Pulse Secure | Connect Secure | standard, WELF | SSL VPN |
+| F5 | BIG-IP (APM, AFM, ASM) | syslog, key=value, CEF | APM |
+| Citrix | NetScaler ADC / Gateway | syslog, CEF | Gateway SSL VPN |
+| Netgate / OPNsense | pfSense, OPNsense | filterlog | OpenVPN, IPsec (strongSwan) |
+| Linux | netfilter (iptables, nftables, UFW, UniFi) | kernel log | OpenVPN, strongSwan |
+| Microsoft | Windows Defender Firewall | `pfirewall.log` | |
+| Any other | | CEF, LEEF | |
+
+Give forhunt a file or the whole evidence folder: text logs are recognised by
+their content, line by line, so a syslog server's file may mix devices. Every
+line gives an event; one that no parser knows keeps its text (event id 99).
+
+```bash
+forhunt search ./evidence -c Firewall -e 20 -f SrcScope=external      # VPN sessions from outside
+forhunt search ./evidence -c Firewall -e 22,31                        # failed VPN and user logins
+forhunt search ./evidence -c Firewall -e 1 -f DstScope=external -f 'BytesSent>=104857600'
+forhunt parse ./evidence --log-tz Europe/Paris -F csv -o all.csv      # device clock not in UTC
+```
+
+Event ids, fields and time handling:
+[skill/references/forhunt.md](skill/references/forhunt.md). Investigation method:
+[firewall-hunting.md](skill/references/firewall-hunting.md) and 32 checks
+([firewall.yaml](skill/references/checklists/firewall.yaml)).
 
 ## Sigma detection
 
@@ -291,6 +341,7 @@ cargo run -p evtx-gen -- fixtures          # regenerate fixtures/synthetic
 cargo run -p evtx-gen -- prefetch          # regenerate fixtures/prefetch
 cargo run -p evtx-gen -- registry          # regenerate fixtures/registry
 cargo run -p evtx-gen -- mail              # regenerate fixtures/mail
+cargo run -p evtx-gen -- firewall          # regenerate fixtures/firewall
 cargo deny check                           # licences and advisories
 python3 scripts/gen-checklist-index.py     # regenerate checklist index
 ```
@@ -298,7 +349,7 @@ python3 scripts/gen-checklist-index.py     # regenerate checklist index
 Layout: `crates/forhunt-core` (event model, EVTX and NTFS sources, decoder,
 filters, field maps, engine; also used as a library by
 [forhunt-viewer](https://github.com/0xRD/forhunt-viewer)),
-`crates/forhunt-output` (writers), `crates/forhunt` (CLI), `tools/evtx-gen`
+`crates/forhunt-netlog` (firewall and VPN line parsers), `crates/forhunt-output` (writers), `crates/forhunt` (CLI), `tools/evtx-gen`
 (synthetic EVTX), `skill/` (Claude skill). More in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 [docs/DECISIONS.md](docs/DECISIONS.md) (every design decision and why),

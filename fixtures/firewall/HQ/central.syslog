@@ -1,0 +1,6 @@
+Mar 11 08:01:40 ASA-DR %ASA-4-113019: Group = VPN-Users, Username = jdoe, IP = 203.0.113.50, Session disconnected. Session Type: SSL, Duration: 0h:12m:04s, Bytes xmt: 40960, Bytes rcv: 8192, Reason: User Requested
+Mar 11 08:01:50 ASA-DR %ASA-6-302013: Built outbound TCP connection 4242 for outside:203.0.113.50/443 (203.0.113.50/443) to inside:10.1.0.8/51000 (192.0.2.9/51000)
+Mar 11 08:02:00 ASA-DR %ASA-4-106023: Deny tcp src outside:203.0.113.50/40123 dst inside:10.1.0.8/3389 by access-group "outside_in" [0x0, 0x0]
+Mar 11 08:02:10 ASA-DR %ASA-6-113015: AAA user authentication Rejected : reason = Invalid password : local database : user = jdoe : user IP = 203.0.113.50
+Mar 11 08:02:20 relay-01 cron[812]: (root) CMD (run-parts /etc/cron.hourly)
+Mar 11 08:02:30 gw-02 kernel: [UFW BLOCK] IN=eth0 OUT= SRC=203.0.113.50 DST=192.0.2.10 LEN=60 TTL=51 PROTO=TCP SPT=40124 DPT=22 SYN

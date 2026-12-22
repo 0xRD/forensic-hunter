@@ -36,7 +36,7 @@ set -euo pipefail
 FORHUNT_REPO="0xRD/forensic-hunter"
 # Oldest forhunt this skill's checklists and references work with (kept equal
 # to MIN_FORHUNT in scripts/gen-checklist-index.py, checked in CI).
-FORHUNT_MIN="0.6.0"
+FORHUNT_MIN="0.9.0"
 # Oldest forhunt with the built-in Sigma engine (`forhunt sigma`).
 FORHUNT_SIGMA_MIN="0.8.0"
 RULES_REPO="Yamato-Security/hayabusa-rules"

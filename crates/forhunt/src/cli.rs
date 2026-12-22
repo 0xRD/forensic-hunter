@@ -66,6 +66,14 @@ pub struct Common {
     /// Registry: also one event per key of each hive (channel Registry, id 1).
     #[arg(long, global = true)]
     pub registry_keys: bool,
+    /// Firewall logs: time zone of the lines that name none (IANA name; default UTC).
+    #[arg(long, global = true, value_name = "TZ")]
+    pub log_tz: Option<String>,
+    /// Firewall logs: year of the last line, for lines without a year
+    /// (default: guessed from the file's date).
+    #[arg(long, global = true, value_name = "YEAR",
+          value_parser = clap::value_parser!(i16).range(1990..=2200))]
+    pub log_year: Option<i16>,
     /// Extra field map (TOML, same format as the built-in map).
     #[arg(long, global = true, value_name = "FILE")]
     pub map: Option<PathBuf>,

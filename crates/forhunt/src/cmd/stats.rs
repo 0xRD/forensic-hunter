@@ -21,6 +21,7 @@ const IP_FIELDS: &[&str] = &[
     "SourceAddress",
     "ClientAddress",
     "Address",
+    "SrcIp",
 ];
 /// Events that indicate log tampering or loss.
 const LOG_EVENTS: &[(&str, u32)] = &[
