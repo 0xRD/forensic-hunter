@@ -101,8 +101,11 @@ impl Artifact for UsnArtifact {
     fn matches_name(&self, path: &Path) -> bool {
         path.file_name().is_some_and(|n| {
             let n = n.to_string_lossy().to_ascii_lowercase();
-            let text = [".csv", ".tsv", ".txt"].iter().any(|e| n.ends_with(e));
-            n == "$j" || n == "%24j" || (n.contains("usnjrnl") && !text)
+            // `$Max` holds the journal's settings.
+            let other = [".csv", ".tsv", ".txt", "$max", "_max"]
+                .iter()
+                .any(|e| n.ends_with(e));
+            n == "$j" || n == "%24j" || (n.contains("usnjrnl") && !other)
         })
     }
     fn open(&self, path: &Path, opts: &ParseOptions) -> anyhow::Result<Arc<dyn Source>> {
@@ -219,8 +222,13 @@ impl UsnSource {
     fn parse_block(&self, unit: usize, sink: &mut dyn Sink, rep: &mut UnitReport) {
         BUF.with(|b| {
             let (buf, txt) = &mut *b.borrow_mut();
-            let start = (unit * UNIT_BYTES) as u64;
-            let raw = match self.data.read_into(start, UNIT_BYTES + MAX_RECORD, buf) {
+            // With the end of the previous unit, where a record can start.
+            let before = if unit == 0 { 0 } else { MAX_RECORD };
+            let start = (unit * UNIT_BYTES - before) as u64;
+            let raw = match self
+                .data
+                .read_into(start, before + UNIT_BYTES + MAX_RECORD, buf)
+            {
                 Ok(r) => r,
                 Err(e) => {
                     rep.bad_unit = true;
@@ -228,11 +236,12 @@ impl UsnSource {
                     return;
                 }
             };
-            let end = raw.len().min(UNIT_BYTES);
-            let mut off = 0usize;
-            // Bytes before the first valid record may be the tail of a record
-            // from the previous unit: not counted as damage.
-            let mut synced = unit == 0;
+            let end = raw.len().min(before + UNIT_BYTES);
+            // The tail of a record of the previous unit is not damage.
+            let mut off = (0..before)
+                .step_by(8)
+                .find_map(|o| Some(o + parse_record(raw, o)?.len).filter(|e| *e > before))
+                .unwrap_or(before);
             let mut damaged = false;
             while off < end {
                 if raw[off..].len() >= 8 && raw[off..off + 8] == [0; 8] {
@@ -251,14 +260,18 @@ impl UsnSource {
                 }
                 match parse_record(raw, off) {
                     Some(r) => {
-                        synced = true;
                         damaged = false;
                         rep.records += 1;
                         self.emit(&r, start + off as u64, txt, sink);
                         off += r.len;
                     }
                     None => {
-                        if synced && !damaged {
+                        if let Some(len) = extents_record(&raw[off..]) {
+                            off += len;
+                            damaged = false;
+                            continue;
+                        }
+                        if !damaged {
                             rep.records += 1;
                             rep.bad_records += 1;
                             rep.note(|| {
@@ -410,6 +423,19 @@ fn parse_record(b: &[u8], off: usize) -> Option<Rec<'_>> {
     })
 }
 
+/// Length of a USN_RECORD_V4 at the start of `r` (range tracking: changed
+/// extents of a file, without its name or a time). Not a timeline event.
+fn extents_record(r: &[u8]) -> Option<usize> {
+    let len = u32_at(r, 0)? as usize;
+    let extents = u16_at(r, 60)? as usize;
+    let valid = u16_at(r, 4)? == 4
+        && u16_at(r, 6)? == 0
+        && u16_at(r, 62)? == 16
+        && len == 64 + extents * 16
+        && len <= r.len();
+    valid.then_some(len)
+}
+
 impl Source for UsnSource {
     fn key(&self) -> FileKey {
         self.key
@@ -459,6 +485,70 @@ impl Source for UsnSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn journal(names: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        for i in 0..names {
+            let name: Vec<u8> = format!("file{i:06}.txt")
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect();
+            let len = (60 + name.len()).next_multiple_of(8);
+            let mut r = vec![0u8; len];
+            r[..4].copy_from_slice(&(len as u32).to_le_bytes());
+            r[4] = 2;
+            r[32..40].copy_from_slice(&0x01DA_0000_0000_0000u64.to_le_bytes());
+            r[40] = 2;
+            r[56..58].copy_from_slice(&(name.len() as u16).to_le_bytes());
+            r[58] = 60;
+            r[60..60 + name.len()].copy_from_slice(&name);
+            out.extend(r);
+        }
+        out
+    }
+
+    fn read(d: Vec<u8>) -> (usize, u64) {
+        let s = UsnSource::from_bytes("$J".into(), d, &ParseOptions::default()).unwrap();
+        let (mut n, mut bad) = (0, 0);
+        for u in 0..s.units() {
+            bad += s.parse_unit(u, &mut |_: &EventView<'_>| n += 1).bad_records;
+        }
+        (n, bad)
+    }
+
+    #[test]
+    fn damage_is_reported_in_every_unit() {
+        // Records cross the borders of units here.
+        let good = journal(3000);
+        assert!(good.len() > 3 * UNIT_BYTES);
+        assert_eq!(read(good.clone()), (3000, 0));
+        // Records are 88 bytes: the first, the ones around two borders.
+        for at in [0, 744 * 88, 745 * 88, 1489 * 88, 1490 * 88] {
+            let mut d = good.clone();
+            d[at..at + 8].fill(0xAB);
+            let (n, bad) = read(d);
+            assert!(n == 2999 && (1..=2).contains(&bad), "{at}: {n} {bad}");
+        }
+        let mut d = good.clone();
+        d[UNIT_BYTES..2 * UNIT_BYTES].fill(0xAB);
+        assert_eq!(read(d).1, 2);
+    }
+
+    #[test]
+    fn range_tracking_records_are_not_damage() {
+        let mut v4 = vec![0u8; 80];
+        v4[0] = 80;
+        v4[4] = 4;
+        v4[40] = 1;
+        v4[60] = 1;
+        v4[62] = 16;
+        let mut d = journal(1);
+        d.extend(v4);
+        d.extend(journal(1));
+        assert_eq!(read(d), (2, 0));
+        assert!(!UsnArtifact.matches_name(Path::new("$UsnJrnl%3A$Max")));
+        assert!(UsnArtifact.matches_name(Path::new("$UsnJrnl%3A$J")));
+    }
 
     #[test]
     fn actions() {
