@@ -20,6 +20,9 @@ pub mod text;
 pub mod time;
 
 use std::borrow::Cow;
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 use text::{Header, Pairs};
 use time::Stamp;
@@ -548,8 +551,19 @@ fn said(text: &str, user: &str) -> String {
         last = Some(c);
         i += c.len_utf8();
     }
+    // `was not successful`, `without success`: a failure, said otherwise.
+    if ["not", "n't", "without", "never"]
+        .iter()
+        .any(|w| out.contains(w))
+    {
+        return NEGATED.replace_all(&out, "failed").into_owned();
+    }
     out
 }
+
+static NEGATED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:\b(?:not|cannot|without|never)|n't)(?: (?:be|been|yet|fully|any|a|was|were))* (?:succe\w*|accepted|allowed|permitted|authori[sz]ed|authenticated|established|logged in)\b").unwrap()
+});
 
 /// True if one of `words` starts a word of `text` (as [`said`] gives it).
 fn has_word(text: &str, words: &[&str]) -> bool {
@@ -564,6 +578,13 @@ pub fn detect(line: &str) -> Option<Product> {
     let has = |s: &str| line.contains(s);
     if has("|") && (text::cef(line).is_some() || text::leef(line).is_some()) {
         return Some(syslogs::cef_product(line));
+    }
+    // The program that speaks names itself: whatever a user name in its
+    // message looks like.
+    if (has("openvpn") || has("charon"))
+        && let Some(p @ (Product::OpenVpn | Product::StrongSwan)) = open::by_program(line)
+    {
+        return Some(p);
     }
     if let Some(p) = cisco::detect(line) {
         return Some(p);
@@ -637,8 +658,14 @@ pub fn sniff(head: &str) -> bool {
     let mut lines: Vec<&str> = head
         .split('\n')
         .map(|l| l.trim_start_matches('\u{feff}').trim())
-        // Windows Firewall starts with a few `#Name: value` lines.
-        .filter(|l| !l.is_empty() && (!l.starts_with('#') || l.starts_with("#Software:")))
+        // Windows Firewall starts with a few `#Name: value` lines
+        // (`#,Time,Message` is the header of a table).
+        .filter(|l| {
+            !l.is_empty()
+                && (!l.starts_with('#')
+                    || l.starts_with("#Software:")
+                    || !l.starts_with("# ") && l.contains(',') && is_table_header(l))
+        })
         // `sep=;`: a CSV written for Excel.
         .filter(|l| !is_separator_line(l))
         .take(101)
