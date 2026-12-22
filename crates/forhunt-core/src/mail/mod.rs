@@ -308,6 +308,29 @@ fn named(name: Option<String>, address: Option<String>) -> String {
     }
 }
 
+/// Who a message is from and, when someone else sent it on their behalf, who
+/// did. Name and address are never taken from two different people.
+fn senders(p: &Props<'_, '_>) -> (String, String) {
+    let from = (p.text(PR_SENT_NAME), p.text(PR_SENT_ADDRESS));
+    let by = (p.text(PR_SENDER_NAME), p.text(PR_SENDER_ADDRESS));
+    // `None` when one is missing.
+    let same = |a: &Option<String>, b: &Option<String>| {
+        Some(a.as_ref()?.eq_ignore_ascii_case(b.as_ref()?))
+    };
+    let (from_smtp, by_smtp) = (p.text(PR_SENT_SMTP), p.text(PR_SENDER_SMTP));
+    let one = same(&from_smtp, &by_smtp)
+        .or_else(|| same(&from.1, &by.1))
+        .or_else(|| same(&from.0, &by.0));
+    if one == Some(false) {
+        return (
+            named(from.0, from_smtp.or(from.1)),
+            named(by.0, by_smtp.or(by.1)),
+        );
+    }
+    let address = from_smtp.or(by_smtp).or(from.1).or(by.1);
+    (named(from.0.or(by.0), address), String::new())
+}
+
 struct Recipients {
     to: Vec<String>,
     cc: Vec<String>,
@@ -323,7 +346,7 @@ fn recipients(r: &Reader<'_>, p: &Props<'_, '_>) -> Recipients {
     let subs = p.subnodes();
     let Some(t) = subs
         .get(&NID_RECIPIENTS)
-        .and_then(|n| Table::open(r, n, HashMap::new()))
+        .and_then(|n| Table::open(r, n, p.code_page))
     else {
         return out;
     };
@@ -345,13 +368,15 @@ struct Attachment {
     size: Option<usize>,
     sha256: Option<String>,
     embedded: bool,
+    /// Some of its data could not be read, or was altered.
+    incomplete: bool,
 }
 
 fn attachments(r: &Reader<'_>, p: &Props<'_, '_>) -> Vec<Attachment> {
     let subs = p.subnodes();
     let Some(t) = subs
         .get(&NID_ATTACHMENTS)
-        .and_then(|n| Table::open(r, n, HashMap::new()))
+        .and_then(|n| Table::open(r, n, p.code_page))
     else {
         return Vec::new();
     };
@@ -361,13 +386,20 @@ fn attachments(r: &Reader<'_>, p: &Props<'_, '_>) -> Vec<Attachment> {
     ids.sort_unstable();
     let mut out = Vec::new();
     for id in ids {
-        let Some(a) = subs.get(&id).and_then(|n| Props::open(r, n)) else {
+        let Some(mut a) = subs.get(&id).and_then(|n| Props::open(r, n)) else {
             r.damaged::<()>();
             continue;
         };
+        if a.code_page == 0 {
+            a.code_page = p.code_page;
+        }
         // Method 5 is a message inside the message.
         let embedded = a.int(PR_ATTACH_METHOD) == Some(5);
+        let before = r.damage();
         let data = (!embedded).then(|| a.bytes(PR_ATTACH_DATA)).flatten();
+        // The size and hash of a part would pass for the file's.
+        let incomplete = r.damage() != before;
+        let data = data.filter(|_| !incomplete);
         let name = a
             .text(PR_ATTACH_LONG_NAME)
             .or_else(|| a.text(PR_ATTACH_NAME));
@@ -380,6 +412,7 @@ fn attachments(r: &Reader<'_>, p: &Props<'_, '_>) -> Vec<Attachment> {
                 hash.iter().map(|b| format!("{b:02x}")).collect()
             }),
             embedded,
+            incomplete,
         });
     }
     out
@@ -416,6 +449,7 @@ impl Walk<'_, '_> {
     }
 
     fn message(&mut self, nid: u32, node: &Node, out: &mut Vec<Rec>) {
+        let before = self.r.damage();
         let Some(p) = Props::open(self.r, node) else {
             return;
         };
@@ -451,7 +485,10 @@ impl Walk<'_, '_> {
             .filter(|d| !d.is_empty())
             .map(|d| match p.kind(PR_HTML) {
                 Some(PT_UNICODE) => p.text(PR_HTML).unwrap_or_default(),
-                _ => ltp::text_of(&d),
+                _ => {
+                    let cp = p.int(ltp::PR_INTERNET_CPID).unwrap_or(0) as u32;
+                    ltp::text_of(&d, if cp == 0 { p.code_page } else { cp })
+                }
             });
         let plain = p.text(PR_BODY);
         let body = plain
@@ -463,18 +500,13 @@ impl Walk<'_, '_> {
         let to = recipients(self.r, &p);
         let att = attachments(self.r, &p);
         let subject = subject(&p);
-        let sender = named(
-            p.text(PR_SENT_NAME).or_else(|| p.text(PR_SENDER_NAME)),
-            p.text(PR_SENT_SMTP)
-                .or_else(|| p.text(PR_SENDER_SMTP))
-                .or_else(|| p.text(PR_SENT_ADDRESS))
-                .or_else(|| p.text(PR_SENDER_ADDRESS)),
-        );
+        let (sender, sent_by) = senders(&p);
         let names: Vec<&str> = att.iter().map(|a| a.name.as_str()).collect();
         let mut m = Rec::new(EID_MESSAGE, ts);
         m.s("Folder", folder.clone())
             .s("Subject", subject.clone())
             .s("From", sender.clone())
+            .s("SentBy", sent_by)
             .s("To", to.to.join("; "))
             .s("Cc", to.cc.join("; "))
             .s("Bcc", to.bcc.join("; "))
@@ -502,7 +534,8 @@ impl Walk<'_, '_> {
             .opt("MessageId", p.text(PR_MESSAGE_ID))
             .opt("InReplyTo", p.text(PR_IN_REPLY_TO))
             .opt("Headers", p.text(PR_HEADERS))
-            .n("Nid", u64::from(nid));
+            .n("Nid", u64::from(nid))
+            .flag("Incomplete", self.r.damage() != before);
         out.push(m);
         for a in att {
             let mut r = Rec::new(EID_ATTACHMENT, ts);
@@ -513,6 +546,7 @@ impl Walk<'_, '_> {
                 .opt("MimeType", a.mime)
                 .opt("Sha256", a.sha256)
                 .flag("EmbeddedMessage", a.embedded)
+                .flag("Incomplete", a.incomplete)
                 .n("Nid", u64::from(nid));
             if let Some(size) = a.size {
                 r.n("Size", size as u64);
@@ -636,6 +670,127 @@ mod tests {
             "ann"
         );
         assert_eq!(user("/Users/analyst/case/a.pst"), "");
+    }
+
+    const TEXT_AT: u16 = 0x1000;
+
+    /// A mailbox of one message; `edit` changes the file's bytes.
+    fn one(
+        format: crate::gen_pst::Format,
+        build: impl FnOnce(&mut crate::gen_pst::File) -> (u64, u64),
+        edit: impl FnOnce(&mut Vec<u8>),
+    ) -> (Vec<EventView<'static>>, u64) {
+        let mut f = crate::gen_pst::File::new(format);
+        let (data, sub) = build(&mut f);
+        f.node(0x20_0004, data, sub, 0);
+        let mut bytes = f.finish();
+        edit(&mut bytes);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("m.pst");
+        std::fs::write(&path, bytes).unwrap();
+        let s = MailSource::open(&path, &ParseOptions::default()).unwrap();
+        let mut out = Vec::new();
+        let rep = s.parse_unit(0, &mut |e: &EventView<'_>| out.push(e.clone().into_owned()));
+        (out, rep.bad_records)
+    }
+
+    fn get(e: &EventView<'_>, name: &str) -> String {
+        e.field(name).map_or(String::new(), |v| v.as_str().into())
+    }
+
+    #[test]
+    fn a_heap_of_several_blocks_is_read_in_both_formats() {
+        use crate::gen_pst::{Format, V, props};
+        for (format, shift) in [(Format::Pst, 16), (Format::Ost, 19)] {
+            let (ev, bad) = one(
+                format,
+                |f| {
+                    let mut first = props(&[(TEXT_AT, V::Text("0123456789"))], &[]);
+                    // The body's heap id, in the only row of the property tree.
+                    let row = [0x00, 0x10, 0x1F, 0x00];
+                    let at = first.windows(4).position(|w| w == row).unwrap() + 4;
+                    let hid = (1u32 << shift) | (1 << 5);
+                    first[at..at + 4].copy_from_slice(&hid.to_le_bytes());
+                    let text: Vec<u8> = "elsewhere"
+                        .encode_utf16()
+                        .flat_map(u16::to_le_bytes)
+                        .collect();
+                    let end = 2 + text.len() as u16;
+                    let mut second = end.to_le_bytes().to_vec();
+                    second.extend(text);
+                    for v in [1, 0, 2, end] {
+                        second.extend(v.to_le_bytes());
+                    }
+                    let len = first.len() + second.len();
+                    let parts = [f.block(first), f.block(second)];
+                    (f.joined(&parts, len), 0)
+                },
+                |_| {},
+            );
+            assert_eq!((get(&ev[0], "Body").as_str(), bad), ("elsewhere", 0));
+        }
+    }
+
+    #[test]
+    fn a_damaged_attachment_has_no_hash() {
+        use crate::gen_pst::{File, Format, V, props, table};
+        let data: Vec<u8> = (0..20_000u32).map(|i| (i % 251) as u8).collect();
+        let build = |f: &mut File| {
+            let content = f.spanned(&data);
+            let inner = f.subnodes(&[(0x60F, content, 0)]);
+            let att = f.block(props(&[(0x3701, V::Binary(&data))], &[(0x3701, 0x60F)]));
+            let list = f.block(table(&[], &[(0x8025, vec![])]));
+            let sub = f.subnodes(&[(0x671, list, 0), (0x8025, att, inner)]);
+            (f.block(props(&[(0x37, V::Text("s"))], &[])), sub)
+        };
+        let (ev, bad) = one(Format::Ost, build, |_| {});
+        assert_eq!((ev.len(), bad), (2, 0));
+        assert_eq!(get(&ev[1], "Size"), "20000");
+        assert_eq!(get(&ev[1], "Sha256").len(), 64);
+        // One byte of the first data block, in a file whose checksums are right.
+        let (ev, bad) = one(Format::Pst, build, |b| b[0x4600 + 100] ^= 1);
+        assert!(bad > 0);
+        assert_eq!(get(&ev[1], "Incomplete"), "true");
+        assert_eq!(get(&ev[1], "Sha256") + &get(&ev[1], "Size"), "");
+        assert_eq!(get(&ev[0], "Incomplete"), "true");
+    }
+
+    #[test]
+    fn eight_bit_text_uses_the_code_page() {
+        let t = ltp::text_of;
+        assert_eq!(t(b"\xcf\xf0\xe8\xe2\xe5\xf2", 1251), "Привет");
+        assert_eq!(t(b"10 \x80 l\x92an", 0), "10 € l’an");
+        assert_eq!(t("déjà".as_bytes(), 1251), "déjà");
+        assert_eq!(t(b"\x1b$B$\"\x1b(B", 50220), "あ");
+    }
+
+    #[test]
+    fn a_delegate_is_not_mixed_with_the_person_represented() {
+        use crate::gen_pst::{Format, V, props};
+        let from = |v: &[(u16, V<'_>)]| {
+            let (ev, _) = one(Format::Ost, |f| (f.block(props(v, &[])), 0), |_| {});
+            (get(&ev[0], "From"), get(&ev[0], "SentBy"))
+        };
+        assert_eq!(
+            from(&[
+                (PR_SENT_NAME, V::Text("Boss")),
+                (PR_SENT_ADDRESS, V::Text("/o=x/cn=boss")),
+                (PR_SENDER_NAME, V::Text("Aide")),
+                (PR_SENDER_ADDRESS, V::Text("/o=x/cn=aide")),
+                (PR_SENDER_SMTP, V::Text("aide@x.test")),
+            ]),
+            ("Boss </o=x/cn=boss>".into(), "Aide <aide@x.test>".into())
+        );
+        assert_eq!(
+            from(&[
+                (PR_SENT_NAME, V::Text("Ann")),
+                (PR_SENT_ADDRESS, V::Text("/o=x/cn=ann")),
+                (PR_SENDER_NAME, V::Text("Ann B.")),
+                (PR_SENDER_ADDRESS, V::Text("/O=x/cn=ann")),
+                (PR_SENDER_SMTP, V::Text("ann@x.test")),
+            ]),
+            ("Ann <ann@x.test>".into(), String::new())
+        );
     }
 
     /// Any byte of a mailbox can be wrong: parsing must end, without a panic.
