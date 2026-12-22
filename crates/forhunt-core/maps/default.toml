@@ -961,31 +961,31 @@ keep = ["Name", "Email"]
 channel = "Firewall"
 id = 1
 title = "Traffic allowed"
-keep = ["SrcIp", "SrcPort", "DstIp", "DstPort", "Protocol", "Application", "Action", "Rule", "User", "BytesSent", "BytesReceived", "Duration", "NatDstIp", "Hostname"]
+keep = ["SrcIp", "SrcPort", "DstIp", "DstPort", "Protocol", "Application", "Action", "Rule", "User", "BytesSent", "BytesReceived", "Duration", "NatDstIp"]
 
 [[event]]
 channel = "Firewall"
 id = 2
 title = "Traffic denied"
-keep = ["SrcIp", "SrcPort", "DstIp", "DstPort", "Protocol", "Application", "Action", "Rule", "User", "BytesSent", "BytesReceived", "Duration", "NatDstIp", "Hostname"]
+keep = ["SrcIp", "SrcPort", "DstIp", "DstPort", "Protocol", "Application", "Action", "Rule", "User", "BytesSent", "BytesReceived", "Duration", "NatDstIp"]
 
 [[event]]
 channel = "Firewall"
 id = 3
 title = "Traffic (outcome not given)"
-keep = ["SrcIp", "SrcPort", "DstIp", "DstPort", "Protocol", "Application", "Action", "Rule", "User", "BytesSent", "BytesReceived", "Duration", "NatDstIp", "Hostname"]
+keep = ["SrcIp", "SrcPort", "DstIp", "DstPort", "Protocol", "Application", "Action", "Rule", "User", "BytesSent", "BytesReceived", "Duration", "NatDstIp"]
 
 [[event]]
 channel = "Firewall"
 id = 10
 title = "Threat detected"
-keep = ["Threat", "Action", "Outcome", "Severity", "SrcIp", "SrcPort", "DstIp", "DstPort", "Application", "User", "Url", "Hostname", "Message"]
+keep = ["Threat", "Action", "Outcome", "Severity", "SrcIp", "SrcPort", "DstIp", "DstPort", "Application", "User", "Url", "Message"]
 
 [[event]]
 channel = "Firewall"
 id = 11
 title = "Web or application control"
-keep = ["Url", "Hostname", "Threat", "Action", "Outcome", "SrcIp", "SrcPort", "DstIp", "DstPort", "Application", "User", "Message"]
+keep = ["Url", "Threat", "Action", "Outcome", "SrcIp", "SrcPort", "DstIp", "DstPort", "Application", "User", "Message"]
 
 [[event]]
 channel = "Firewall"
@@ -1032,7 +1032,7 @@ keep = ["User", "SrcIp", "Action", "Outcome", "MsgId", "Message"]
 [[event]]
 channel = "Firewall"
 id = 40
-title = "Administrator login or action"
+title = "Administrator login"
 keep = ["User", "SrcIp", "Action", "Outcome", "MsgId", "Message"]
 
 [[event]]
@@ -1046,6 +1046,12 @@ channel = "Firewall"
 id = 42
 title = "Configuration changed"
 keep = ["User", "SrcIp", "Action", "Outcome", "MsgId", "Message"]
+
+[[event]]
+channel = "Firewall"
+id = 43
+title = "Administrator activity (no change)"
+keep = ["User", "SrcIp", "Action", "MsgId", "Message"]
 
 [[event]]
 channel = "Firewall"

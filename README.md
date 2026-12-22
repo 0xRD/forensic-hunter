@@ -116,7 +116,7 @@ forhunt search  ./evidence -f ExePath~winscp             # one program across pr
 forhunt search  ./evidence -c Registry -e 11             # services
 forhunt search  ./evidence -c Mail -e 1 -r 'Urls=.'      # mail with links
 forhunt search  ./evidence -c UsnJrnl -e 2               # file deletions ($J)
-forhunt search  ./evidence -c Firewall -e 40-42          # what was done on the firewall
+forhunt search  ./evidence -c Firewall -e 40-43          # what was done on the firewall
 ```
 
 Filters:
@@ -163,26 +163,25 @@ Full reference: [skill/references/forhunt.md](skill/references/forhunt.md).
 
 ## Supported firewalls and VPNs
 
-| Vendor | Product |
-|---|---|
-| Fortinet | FortiGate |
-| Palo Alto Networks | PAN-OS (traffic, threat, URL, system, config, GlobalProtect) |
-| Cisco | ASA, Firepower (FTD), Meraki MX |
-| Check Point | Security Gateway |
-| Juniper | SRX |
-| SonicWall | SonicOS |
-| Sophos | Firewall (XG / XGS), UTM |
-| Stormshield | Network Security (SNS) |
-| WatchGuard | Firebox |
-| Forcepoint | NGFW |
-| Ivanti / Pulse Secure | Connect Secure |
-| F5 | BIG-IP |
-| Citrix | NetScaler (ADC / Gateway) |
-| Netgate / Deciso | pfSense, OPNsense |
-| OpenVPN | server log |
-| Linux | netfilter (iptables, nftables, UFW) |
-| Microsoft | Windows Firewall (`pfirewall.log`) |
-| Any other | CEF and LEEF |
+| Vendor | Products | Log formats | VPN |
+|---|---|---|---|
+| Fortinet | FortiGate | key=value, CSV, CEF | IPsec, SSL VPN |
+| Palo Alto Networks | PAN-OS firewalls, Panorama | syslog CSV, CEF, LEEF | GlobalProtect |
+| Cisco | ASA, Firepower / FTD, Meraki MX | syslog | AnyConnect / Secure Client, IPsec |
+| Check Point | Quantum gateways | Log Exporter syslog, CEF, LEEF | Mobile Access, IPsec |
+| Juniper | SRX | structured and plain syslog | IPsec |
+| Sophos | Firewall (XG / XGS), UTM | key=value | SSL VPN, IPsec |
+| SonicWall | SonicOS firewalls, SMA 100 | key=value, CEF | SSL VPN, IPsec |
+| Stormshield | SNS | key=value (syslog or the appliance's own files) | SSL VPN, IPsec |
+| WatchGuard | Firebox | syslog, LEEF | SSL VPN, IPsec |
+| Forcepoint | NGFW | CEF, LEEF | |
+| Ivanti / Pulse Secure | Connect Secure | standard, WELF | SSL VPN |
+| F5 | BIG-IP (APM, AFM, ASM) | syslog, key=value, CEF | APM |
+| Citrix | NetScaler ADC / Gateway | syslog, CEF | Gateway SSL VPN |
+| Netgate / OPNsense | pfSense, OPNsense | filterlog | OpenVPN, IPsec (strongSwan) |
+| Linux | netfilter (iptables, nftables, UFW, UniFi) | kernel log | OpenVPN, strongSwan |
+| Microsoft | Windows Defender Firewall | `pfirewall.log` | |
+| Any other | | CEF, LEEF | |
 
 Give forhunt a file or the whole evidence folder: text logs are recognised by
 their content, line by line, so a syslog server's file may mix devices. Every
@@ -344,7 +343,7 @@ python3 scripts/gen-checklist-index.py     # regenerate checklist index
 Layout: `crates/forhunt-core` (event model, EVTX and NTFS sources, decoder,
 filters, field maps, engine; also used as a library by
 [forhunt-viewer](https://github.com/0xRD/forhunt-viewer)),
-`crates/forhunt-output` (writers), `crates/forhunt` (CLI), `tools/evtx-gen`
+`crates/forhunt-netlog` (firewall and VPN line parsers), `crates/forhunt-output` (writers), `crates/forhunt` (CLI), `tools/evtx-gen`
 (synthetic EVTX), `skill/` (Claude skill). More in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 [docs/DECISIONS.md](docs/DECISIONS.md) (every design decision and why),

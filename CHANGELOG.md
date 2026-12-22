@@ -7,8 +7,9 @@ Firewall and VPN logs, in the same timeline as the hosts.
 - New channel `Firewall`: Fortinet FortiGate, Palo Alto PAN-OS, Cisco ASA, FTD and
   Meraki, Check Point, Juniper SRX, SonicWall, Sophos Firewall and UTM, Stormshield,
   WatchGuard, Forcepoint, Ivanti Connect Secure, F5 BIG-IP, Citrix NetScaler, pfSense /
-  OPNsense, OpenVPN, Linux netfilter, Windows Firewall, and any CEF or LEEF line. One set
-  of event ids and field names for every vendor, the vendor's own fields kept.
+  OPNsense, OpenVPN, strongSwan, Linux netfilter, Windows Firewall, and any CEF
+  or LEEF line. One set of event ids and field names for every vendor, the vendor's own
+  fields kept.
 - Files are recognised by content, line by line: a syslog server's file may mix devices.
   A line that is not understood is kept as an event (id 99).
 - `SrcScope` / `DstScope`: `internal` or `external` address.

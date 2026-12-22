@@ -1,33 +1,37 @@
 //! Firewall and VPN logs: text files of syslog lines, `key=value` pairs, CEF,
 //! LEEF or CSV as the devices, or the syslog server they report to, write them.
 //!
-//! One line is one event on channel [`CHANNEL`]. The provider is the vendor's
-//! product and the event id says what happened, whatever the vendor (see the
-//! `EID_*` constants), so one query works on every device. [`parse`] turns a
-//! line into a [`Record`]; this module finds the files, splits them, and
-//! dates the lines that name no year or time zone.
+//! One line is one event on channel [`CHANNEL`]. The provider is the product
+//! and the event id says what happened, whatever the vendor (see the `EID_*`
+//! constants), so one query works on every device. `forhunt_netlog` turns a
+//! line into a record; this module finds the files, splits them, dates the
+//! lines that name no year or time zone, and gives the event ids
+//! ([`classify`]).
 //!
 //! Files are read in 256 KiB units: a line belongs to the unit it starts in.
 //! Event ids are `<file key>:<byte offset of the line>`. A line of a
 //! recognised file that no parser understands becomes an [`EID_OTHER`] event
 //! holding its text: nothing is dropped.
 
-pub mod parse;
+mod classify;
+mod conn;
 
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::Context;
+use forhunt_netlog::time::Stamp;
+use forhunt_netlog::{Conn, F};
 
 use crate::artifact::{Artifact, ParseOptions, Sink, Source, UnitReport};
 use crate::event::{EventView, Field, Val};
 use crate::id::{EventRef, FileKey};
 use crate::io::Data;
 use crate::time::Ts;
-use parse::{Category, Format, Outcome, Record, When};
+use conn::Openings;
 
 pub const CHANNEL: &str = "Firewall";
 
@@ -54,6 +58,7 @@ pub const EID_AUTH: u32 = 32;
 pub const EID_ADMIN_OK: u32 = 40;
 pub const EID_ADMIN_FAILED: u32 = 41;
 pub const EID_CONFIG: u32 = 42;
+pub const EID_ADMIN: u32 = 43;
 /// Device health, updates, HA...
 pub const EID_SYSTEM: u32 = 50;
 /// A line no parser understands: its text only.
@@ -70,29 +75,6 @@ const EXTENSIONS: &[&str] = &["log", "txt", "csv", "syslog", "cef", "leef", "out
 
 thread_local! {
     static BUF: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
-}
-
-/// The event id of a record: its category, then how it ended.
-fn event_id(r: &Record<'_>) -> u32 {
-    use Outcome::*;
-    match (r.category, r.outcome) {
-        (Category::Traffic, Allowed) => EID_ALLOWED,
-        (Category::Traffic, Denied) => EID_DENIED,
-        (Category::Traffic, _) => EID_TRAFFIC,
-        (Category::Threat, _) => EID_THREAT,
-        (Category::Web, _) => EID_WEB,
-        (Category::VpnUp, _) => EID_VPN_UP,
-        (Category::VpnDown, _) => EID_VPN_DOWN,
-        (Category::Vpn, Denied) => EID_VPN_FAILED,
-        (Category::Vpn, _) => EID_VPN,
-        (Category::Auth, Allowed) => EID_AUTH_OK,
-        (Category::Auth, Denied) => EID_AUTH_FAILED,
-        (Category::Auth, Unknown) => EID_AUTH,
-        (Category::Admin, Denied) => EID_ADMIN_FAILED,
-        (Category::Admin, _) => EID_ADMIN_OK,
-        (Category::Config, _) => EID_CONFIG,
-        (Category::System, _) => EID_SYSTEM,
-    }
 }
 
 /// `internal` for an address of a reserved range (private, loopback,
@@ -126,21 +108,33 @@ fn scope(ip: &str) -> Option<&'static str> {
     Some(if internal { "internal" } else { "external" })
 }
 
-/// `text` without the byte order mark and line end.
+/// `line` as text, without its end.
 fn clean(line: &[u8]) -> Cow<'_, str> {
-    let line = line.strip_prefix(b"\xef\xbb\xbf").unwrap_or(line);
     String::from_utf8_lossy(line.trim_ascii_end())
 }
 
-/// The format of the first line of `head` that a parser recognises.
-fn sniff_format(head: &[u8]) -> Option<Format> {
-    // Binary files never hold a NUL-free first kilobyte of text lines.
-    if head.iter().take(1024).any(|&b| b == 0) {
-        return None;
+/// True if one of the first lines is a firewall's or a VPN's. One is enough:
+/// a syslog server mixes them with the lines of other programs.
+fn is_firewall_log(head: &[u8]) -> bool {
+    if head.contains(&0) {
+        return false;
     }
-    head.split(|&b| b == b'\n')
-        .take(SNIFF_LINES)
-        .find_map(|l| Format::of(&clean(l)))
+    let text = String::from_utf8_lossy(head);
+    if forhunt_netlog::sniff(&text) {
+        return true;
+    }
+    let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+    // A row of names: a table made by another tool, whose cells may quote
+    // such lines.
+    let header = lines
+        .clone()
+        .next()
+        .is_none_or(|l| !l.contains(|c: char| c.is_ascii_digit()));
+    !header
+        && lines
+            .by_ref()
+            .take(SNIFF_LINES)
+            .any(|l| forhunt_netlog::parse(l).is_some())
 }
 
 pub struct FirewallArtifact;
@@ -150,7 +144,7 @@ impl Artifact for FirewallArtifact {
         "firewall"
     }
     fn sniff(&self, head: &[u8]) -> bool {
-        sniff_format(head).is_some()
+        is_firewall_log(head)
     }
     /// Never by name alone: see [`Artifact::maybe_name`].
     fn matches_name(&self, _path: &Path) -> bool {
@@ -173,46 +167,24 @@ impl Artifact for FirewallArtifact {
     }
 }
 
-/// How to date lines that leave out the year or the time zone.
+/// Dates the lines that leave out the year or the time zone.
 struct Clock {
     tz: jiff::tz::TimeZone,
-    /// Year, month and day of the last dated line.
-    end: (i16, i8, i8),
+    /// When the log ends, in seconds since the epoch.
+    end: i64,
 }
 
 impl Clock {
-    /// Syslog's `Mar 11 10:00:00` names no year. The log ends in `end`'s
-    /// year, so a day later in the year than its last one is a year earlier.
-    fn year_of(&self, month: i8, day: i8) -> i16 {
-        let (y, m, d) = self.end;
-        // One day of slack: lines are not strictly in order.
-        if (month as i32) * 31 + day as i32 > (m as i32) * 31 + d as i32 + 1 {
-            y - 1
-        } else {
-            y
+    fn resolve(&self, s: Stamp) -> Option<Ts> {
+        // A log over New Year: December comes before `end`.
+        let s = s.with_year(self.end);
+        let t = jiff::Timestamp::new(s.utc(), s.nanos as i32).ok()?;
+        if s.offset.is_some() {
+            return Some(Ts::from_jiff(t));
         }
-    }
-
-    fn resolve(&self, w: &When) -> Option<Ts> {
-        match *w {
-            When::Utc(ts) => Some(ts),
-            When::Local {
-                year,
-                month,
-                day,
-                hour,
-                minute,
-                second,
-                nanos,
-            } => {
-                let year = year.unwrap_or_else(|| self.year_of(month, day));
-                let dt =
-                    jiff::civil::DateTime::new(year, month, day, hour, minute, second, nanos)
-                        .ok()?;
-                let z = self.tz.to_ambiguous_zoned(dt).compatible().ok()?;
-                Some(Ts::from_jiff(z.timestamp()))
-            }
-        }
+        let wall = t.to_zoned(jiff::tz::TimeZone::UTC).datetime();
+        let z = self.tz.to_ambiguous_zoned(wall).compatible().ok()?;
+        Some(Ts::from_jiff(z.timestamp()))
     }
 }
 
@@ -221,8 +193,9 @@ pub struct FirewallSource {
     key: FileKey,
     data: Data,
     units: usize,
-    format: Format,
     clock: Clock,
+    /// Who opened each connection, read on the first line that needs it.
+    openings: OnceLock<Openings>,
     warnings: Vec<String>,
 }
 
@@ -260,44 +233,32 @@ impl FirewallSource {
         let key = opts
             .key
             .unwrap_or_else(|| FileKey::from_samples(len, &head, tail.as_deref()));
-        let format = sniff_format(&head)
-            .with_context(|| format!("{}: no known firewall or VPN format", path.display()))?;
+        let modified = modified.unwrap_or_else(jiff::Timestamp::now).as_second();
         let tz = opts.log_tz.clone().unwrap_or(jiff::tz::TimeZone::UTC);
-        let modified = modified
-            .unwrap_or_else(jiff::Timestamp::now)
-            .to_zoned(tz.clone())
-            .date();
 
-        // The last and first dated lines say what the clock must guess.
-        let whens = |bytes: &[u8]| -> Vec<When> {
+        // The first and last lines say what the clock must guess.
+        let stamps = |bytes: &[u8]| -> Vec<Stamp> {
             bytes
                 .split(|&b| b == b'\n')
-                .filter_map(|l| parse::parse(format, &clean(l)).and_then(|r| r.when))
+                .filter_map(|l| forhunt_netlog::parse(&clean(l))?.stamp)
                 .collect()
         };
-        let last = whens(tail.as_deref().unwrap_or(&head)).pop();
-        let mut no_zone = false;
-        let mut no_year = false;
-        for w in whens(&head[..head.len().min(16 * 1024)]).iter().chain(&last) {
-            if let When::Local { year, .. } = w {
-                no_zone = true;
-                no_year |= year.is_none();
-            }
-        }
-        let mut end = (modified.year(), modified.month(), modified.day());
-        if let Some(When::Local {
-            year, month, day, ..
-        }) = last
-        {
-            // Without --log-year: the latest year that does not put the last
-            // line after the file's own date.
-            let guess = Clock {
-                tz: tz.clone(),
-                end,
-            }
-            .year_of(month, day);
-            end = (year.or(opts.log_year).unwrap_or(guess), month, day);
-        }
+        let mut seen = stamps(&head[..head.len().min(16 * 1024)]);
+        let from = tail.as_deref().unwrap_or(&head);
+        let last = stamps(&from[from.len().saturating_sub(16 * 1024)..]).pop();
+        seen.extend(last);
+        let no_zone = seen.iter().any(|s| s.offset.is_none());
+        let no_year = seen.iter().any(|s| !s.year);
+        let latest = match opts.log_year {
+            // `with_year` allows two days more: the last second of the year.
+            Some(y) => jiff::civil::date(y, 12, 29)
+                .at(23, 59, 59, 0)
+                .to_zoned(jiff::tz::TimeZone::UTC)?
+                .timestamp()
+                .as_second(),
+            None => modified,
+        };
+        let end = last.map_or(latest, |s| s.with_year(latest).utc());
         let mut warnings = Vec::new();
         if no_zone && opts.log_tz.is_none() {
             warnings.push(
@@ -306,9 +267,9 @@ impl FirewallSource {
         }
         if no_year && opts.log_year.is_none() {
             warnings.push(format!(
-                "times carry no year: the last line is taken as {} from the file's date \
-                 (set it with --log-year)",
-                end.0
+                "times carry no year: the last line is dated {} from the file's date (set the \
+                 year with --log-year)",
+                &Ts::from_jiff(jiff::Timestamp::from_second(end)?).iso()[..10]
             ));
         }
         drop((head, tail));
@@ -317,8 +278,8 @@ impl FirewallSource {
             path,
             key,
             data,
-            format,
             clock: Clock { tz, end },
+            openings: OnceLock::new(),
             warnings,
         })
     }
@@ -369,54 +330,95 @@ impl FirewallSource {
 
     fn emit(&self, line: &[u8], at: u64, sink: &mut dyn Sink) {
         let text = clean(line);
-        let rec = parse::parse(self.format, &text);
-        let eid = rec.as_ref().map_or(EID_OTHER, event_id);
+        let mut rec = forhunt_netlog::parse(&text);
+        let eid = rec.as_ref().map_or(EID_OTHER, classify::event_id);
+        // A line of another program still has the syslog server's date and host.
+        let header = forhunt_netlog::text::header(&text);
         let ts = rec
             .as_ref()
-            .and_then(|r| r.when.as_ref())
-            .and_then(|w| self.clock.resolve(w));
+            .map_or(header.stamp, |r| r.stamp)
+            .and_then(|s| self.clock.resolve(s));
         if !sink.want_event_id(eid) || !sink.want_time(ts.unwrap_or_default()) {
             return;
         }
-        let mut ev = EventView {
+        let mut fields = Vec::with_capacity(24);
+        let mut add = |name: &'static str, value: Val<'static>| {
+            fields.push(Field {
+                name: Cow::Borrowed(name),
+                value,
+            });
+        };
+        if let Some(r) = &mut rec {
+            // Cisco ASA: the closing line does not say who opened.
+            let mut unknown = false;
+            if let Some(Conn::Teardown(id)) = r.conn {
+                let openings = self.openings.get_or_init(|| Openings::read(&self.data));
+                match openings.outbound(r.get(F::Computer), id, at) {
+                    Some(true) => r.swap_ends(),
+                    Some(false) => {}
+                    None => unknown = true,
+                }
+            }
+            for f in F::ALL {
+                let v = r.get(*f);
+                if v.is_empty() || *f == F::Computer {
+                    continue;
+                }
+                let number = matches!(
+                    f,
+                    F::SrcPort
+                        | F::DstPort
+                        | F::NatSrcPort
+                        | F::NatDstPort
+                        | F::BytesSent
+                        | F::BytesReceived
+                        | F::Bytes
+                ) && canonical_number(v);
+                let v = Cow::Owned(v.to_string());
+                add(f.name(), if number { Val::Num(v) } else { Val::Str(v) });
+            }
+            for (name, f) in [("SrcScope", F::SrcIp), ("DstScope", F::DstIp)] {
+                if let Some(s) = scope(r.get(f)) {
+                    add(name, Val::Str(Cow::Borrowed(s)));
+                }
+            }
+            if unknown {
+                add("DirectionUnknown", Val::Bool(true));
+            }
+        } else {
+            add("Message", Val::Str(Cow::Owned(text.to_string())));
+        }
+        if ts.is_none() {
+            add("NoTime", Val::Bool(true));
+        }
+        let (mut provider, mut computer) = ("Unknown".to_string(), header.host.to_string());
+        if let Some(r) = rec {
+            provider = r.product_name().to_string();
+            computer = r.get(F::Computer).to_string();
+            fields.extend(r.extra.into_iter().map(|(name, value)| Field {
+                name: Cow::Owned(name),
+                value: Val::Str(Cow::Owned(value)),
+            }));
+        }
+        sink.event(&EventView {
             id: EventRef {
                 file: self.key,
                 record: at,
             },
             ts: ts.unwrap_or_default(),
             event_id: eid,
+            provider: Cow::Owned(provider),
             channel: Cow::Borrowed(CHANNEL),
+            computer: Cow::Owned(computer),
+            fields,
             ..EventView::default()
-        };
-        match rec {
-            Some(r) => {
-                ev.provider = Cow::Borrowed(r.product);
-                ev.computer = r.device;
-                ev.fields = r
-                    .fields
-                    .into_iter()
-                    .map(|(name, value)| Field {
-                        name,
-                        value: Val::Str(value),
-                    })
-                    .collect();
-            }
-            None => {
-                ev.provider = Cow::Borrowed(self.format.product());
-                ev.fields.push(Field {
-                    name: Cow::Borrowed("Message"),
-                    value: Val::Str(Cow::Borrowed(&text)),
-                });
-            }
-        }
-        if ts.is_none() {
-            ev.fields.push(Field {
-                name: Cow::Borrowed("NoTime"),
-                value: Val::Bool(true),
-            });
-        }
-        sink.event(&ev);
+        });
     }
+}
+
+/// Digits that JSON can hold as a number (`007` is not one).
+fn canonical_number(v: &str) -> bool {
+    v.len() < 20 && v.bytes().all(|b| b.is_ascii_digit()) && (v == "0" || !v.starts_with('0'))
 }
 
 impl Source for FirewallSource {
@@ -470,26 +472,71 @@ impl Source for FirewallSource {
 mod tests {
     use super::*;
 
-    fn clock(end: (i16, i8, i8)) -> Clock {
-        Clock {
-            tz: jiff::tz::TimeZone::UTC,
-            end,
-        }
-    }
-
     #[test]
     fn a_log_over_new_year_keeps_its_order() {
-        let c = clock((2024, 1, 5));
-        assert_eq!(c.year_of(12, 31), 2023);
-        assert_eq!(c.year_of(1, 1), 2024);
-        // Slightly out of order lines stay in the same year.
-        assert_eq!(c.year_of(1, 6), 2024);
-        assert_eq!(c.year_of(1, 7), 2023);
+        let text = "Dec 31 23:59:59 gw kernel: [UFW BLOCK] IN=eth0 OUT= SRC=203.0.113.5 DST=192.0.2.1 \
+                    PROTO=TCP SPT=4000 DPT=22\n\
+                    Jan  1 00:00:01 gw kernel: [UFW BLOCK] IN=eth0 OUT= SRC=203.0.113.5 DST=192.0.2.1 \
+                    PROTO=TCP SPT=4001 DPT=22\n";
+        let opts = ParseOptions {
+            log_year: Some(2024),
+            log_tz: Some(jiff::tz::TimeZone::fixed(jiff::tz::offset(1))),
+            ..ParseOptions::default()
+        };
+        let s = FirewallSource::from_bytes("a.log".into(), text.into(), &opts).unwrap();
+        let mut times = Vec::new();
+        s.parse_unit(0, &mut |ev: &EventView<'_>| times.push(ev.ts.iso()));
+        assert_eq!(
+            times,
+            ["2023-12-31T22:59:59.000000Z", "2023-12-31T23:00:01.000000Z"]
+        );
+    }
+
+    /// A closing line takes its direction from the opening one, even in
+    /// another unit; without one it says so.
+    #[test]
+    fn asa_teardown_direction() {
+        let line = |s: &str| format!("Mar 11 2024 08:00:00 fw1 : {s}\n");
+        let close = |id| {
+            line(&format!(
+                "%ASA-6-302014: Teardown TCP connection {id} for outside:203.0.113.9/443 to \
+                 inside:10.0.0.5/51000 duration 0:01:00 bytes 900 TCP FINs"
+            ))
+        };
+        let mut text = line(
+            "%ASA-6-302013: Built outbound TCP connection 7 for outside:203.0.113.9/443 \
+             (203.0.113.9/443) to inside:10.0.0.5/51000 (192.0.2.1/51000)",
+        );
+        while text.len() < UNIT_BYTES + 10 {
+            text += &line("%ASA-5-111009: User 'admin' executed cmd: show version");
+        }
+        text += &close(7);
+        text += &close(8);
+        let s = FirewallSource::from_bytes("a.log".into(), text.into(), &ParseOptions::default())
+            .unwrap();
+        let mut got = Vec::new();
+        s.parse_unit(1, &mut |ev: &EventView<'_>| {
+            if ev.event_id != EID_ADMIN {
+                let v = |n| ev.field(n).map(|v| v.as_str().to_string());
+                got.push((v("SrcIp").unwrap(), v("DirectionUnknown").is_some()));
+            }
+        });
+        assert_eq!(
+            got,
+            [("10.0.0.5".into(), false), ("203.0.113.9".into(), true)]
+        );
     }
 
     #[test]
     fn scopes() {
-        for ip in ["10.0.0.1", "172.31.0.1", "100.64.3.4", "fe80::1", "fd00::1", "::ffff:10.0.0.1"] {
+        for ip in [
+            "10.0.0.1",
+            "172.31.0.1",
+            "100.64.3.4",
+            "fe80::1",
+            "fd00::1",
+            "::ffff:10.0.0.1",
+        ] {
             assert_eq!(scope(ip), Some("internal"), "{ip}");
         }
         for ip in ["203.0.113.50", "172.32.0.1", "100.128.0.1", "2001:db8::1"] {
@@ -501,7 +548,13 @@ mod tests {
     #[test]
     fn names_worth_a_look() {
         let a = FirewallArtifact;
-        for n in ["fw.log", "traffic.log.1", "traffic.log-20240311", "X.SYSLOG", "messages"] {
+        for n in [
+            "fw.log",
+            "traffic.log.1",
+            "traffic.log-20240311",
+            "X.SYSLOG",
+            "messages",
+        ] {
             assert!(a.maybe_name(Path::new(n)), "{n}");
         }
         for n in ["Security.evtx", "notes.docx", "$MFT", "log"] {
@@ -517,7 +570,8 @@ mod tests {
                     dstip=192.0.2.1 action=\"accept\"\n";
         let n = UNIT_BYTES * 3 / line.len();
         let bytes = line.repeat(n).into_bytes();
-        let s = FirewallSource::from_bytes("a.log".into(), bytes, &ParseOptions::default()).unwrap();
+        let s =
+            FirewallSource::from_bytes("a.log".into(), bytes, &ParseOptions::default()).unwrap();
         assert!(s.units() >= 3);
         let mut ids = Vec::new();
         for u in 0..s.units() {

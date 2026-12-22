@@ -8,6 +8,7 @@ crates/forhunt-core     event model (EventView), Artifact/Source traits, EVTX,
                         evaluator, per-(channel, id) plans),
                         field maps (maps/default.toml), input expansion and
                         opening (input::open_all), order-preserving parallel engine
+crates/forhunt-netlog   firewall and VPN line parsers: one line in, one record out
 crates/forhunt-output   writers: csv (EvtxECmd layout + ForhuntId), jsonl (full
                         fidelity), llm (compact); export::write_all for library users
 crates/forhunt          CLI binary `forhunt`: parse, stats, search, timeline, show,

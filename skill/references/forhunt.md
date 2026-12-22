@@ -192,26 +192,25 @@ included), then taken only if one of their first 40 lines is recognised. Name a 
 when its extension is unusual. Compressed logs must be unpacked first. Reading guide:
 `firewall-hunting.md`; checks: `--tactic firewall` (FH-FW-001..032).
 
-| Vendor | Product |
-|---|---|
-| Fortinet | FortiGate |
-| Palo Alto Networks | PAN-OS (traffic, threat, URL, system, config, GlobalProtect) |
-| Cisco | ASA, Firepower (FTD), Meraki MX |
-| Check Point | Security Gateway |
-| Juniper | SRX |
-| SonicWall | SonicOS |
-| Sophos | Firewall (XG / XGS), UTM |
-| Stormshield | Network Security (SNS) |
-| WatchGuard | Firebox |
-| Forcepoint | NGFW |
-| Ivanti / Pulse Secure | Connect Secure |
-| F5 | BIG-IP |
-| Citrix | NetScaler (ADC / Gateway) |
-| Netgate / Deciso | pfSense, OPNsense |
-| OpenVPN | server log |
-| Linux | netfilter (iptables, nftables, UFW) |
-| Microsoft | Windows Firewall (`pfirewall.log`) |
-| Any other | CEF and LEEF |
+| Vendor | Products | Log formats | VPN |
+|---|---|---|---|
+| Fortinet | FortiGate | key=value, CSV, CEF | IPsec, SSL VPN |
+| Palo Alto Networks | PAN-OS firewalls, Panorama | syslog CSV, CEF, LEEF | GlobalProtect |
+| Cisco | ASA, Firepower / FTD, Meraki MX | syslog | AnyConnect / Secure Client, IPsec |
+| Check Point | Quantum gateways | Log Exporter syslog, CEF, LEEF | Mobile Access, IPsec |
+| Juniper | SRX | structured and plain syslog | IPsec |
+| Sophos | Firewall (XG / XGS), UTM | key=value | SSL VPN, IPsec |
+| SonicWall | SonicOS firewalls, SMA 100 | key=value, CEF | SSL VPN, IPsec |
+| Stormshield | SNS | key=value (syslog or the appliance's own files) | SSL VPN, IPsec |
+| WatchGuard | Firebox | syslog, LEEF | SSL VPN, IPsec |
+| Forcepoint | NGFW | CEF, LEEF | |
+| Ivanti / Pulse Secure | Connect Secure | standard, WELF | SSL VPN |
+| F5 | BIG-IP (APM, AFM, ASM) | syslog, key=value, CEF | APM |
+| Citrix | NetScaler ADC / Gateway | syslog, CEF | Gateway SSL VPN |
+| Netgate / OPNsense | pfSense, OPNsense | filterlog | OpenVPN, IPsec (strongSwan) |
+| Linux | netfilter (iptables, nftables, UFW, UniFi) | kernel log | OpenVPN, strongSwan |
+| Microsoft | Windows Defender Firewall | `pfirewall.log` | |
+| Any other | | CEF, LEEF | |
 
 The provider is the product and `Computer` the device. Same ids and names for every vendor:
 
@@ -222,18 +221,20 @@ The provider is the product and `Computer` the device. Same ids and names for ev
 | 11 | Web, DNS and application control |
 | 20 / 21 / 22 / 23 | VPN session opened / closed / failed / other |
 | 30 / 31 / 32 | User authentication accepted / refused / other |
-| 40 / 41 | Administrator login or action / failed login |
-| 42 | Configuration changed |
+| 40 / 41 | Administrator login / failed login |
+| 42 / 43 | Configuration changed / other administrator activity |
 | 50 | System event |
 | 99 | Line not understood: its text in `Message` |
 
 Fields, when the line holds them: `SrcIp`, `SrcPort`, `DstIp`, `DstPort`, `NatSrcIp`,
 `NatSrcPort`, `NatDstIp`, `NatDstPort`, `Protocol`, `Application`, `Action` (the vendor's word),
 `Outcome` (`allowed`, `blocked`, `success`, `failure`), `User`, `Rule`, `SrcZone`, `DstZone`,
-`BytesSent`, `BytesReceived`, `Duration`, `Url`, `Hostname`, `Threat`, `Severity`, `Message`,
+`BytesSent`, `BytesReceived`, `Bytes` (when only the total is given), `Duration`, `Url`, `Threat`, `Severity`, `Message`,
 `Category`, `LogType`, `MsgId`; then the vendor's other fields under their own names.
 `SrcScope` and `DstScope` are added by forhunt: `internal` for private, loopback, link-local
 and shared (100.64.0.0/10) addresses, else `external`.
+`DirectionUnknown=true` (Cisco ASA): the line closes a connection whose opening is not in the
+file, so `SrcIp` and `DstIp` may be swapped.
 
 Times: a line's own offset is used when it has one. Otherwise it is read as UTC, or in the zone
 given with `--log-tz`. A line without a year gets it from the file's modification date, or

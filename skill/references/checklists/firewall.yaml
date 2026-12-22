@@ -1,6 +1,6 @@
 tactic: firewall
 title: Firewall and VPN (perimeter)
-description: 'What the perimeter saw, which no Windows log holds: VPN and administrator logins, exploit attempts on the appliance itself, inbound and outbound connections with their volumes, IPS and web filter verdicts. forhunt reads the text logs of the main vendors onto channel Firewall with the same event ids and field names for all of them: 1 allowed, 2 denied, 3 other traffic, 10 threat, 11 web, 20 to 23 VPN, 30 to 32 user authentication, 40 to 42 administration, 50 system, 99 line not understood. SrcScope and DstScope say whether an address is internal (private ranges) or external. Which events exist depends on what each rule logs: an empty result on an unlogged rule proves nothing. See references/firewall-hunting.md.'
+description: 'What the perimeter saw, which no Windows log holds: VPN and administrator logins, exploit attempts on the appliance itself, inbound and outbound connections with their volumes, IPS and web filter verdicts. forhunt reads the text logs of the main vendors onto channel Firewall with the same event ids and field names for all of them: 1 allowed, 2 denied, 3 other traffic, 10 threat, 11 web, 20 to 23 VPN, 30 to 32 user authentication, 40 to 43 administration, 50 system, 99 line not understood. SrcScope and DstScope say whether an address is internal (private ranges) or external. Which events exist depends on what each rule logs: an empty result on an unlogged rule proves nothing. See references/firewall-hunting.md.'
 checks:
 - id: FH-FW-001
   title: Failed VPN and portal logins (guessing, spraying)
@@ -623,13 +623,10 @@ checks:
       Application|re: mega(\.nz|\.co\.nz|sync|upload)|\bmega\b|rclone|anonfiles|gofile|transfer\.sh|wetransfer|dropbox|pcloud|mediafire|file\.io|temp\.sh|put\.io|sendspace|bashupload|catbox
     selection_url:
       Url|re: mega(\.nz|\.co\.nz|sync|upload)|\bmega\b|rclone|anonfiles|gofile|transfer\.sh|wetransfer|dropbox|pcloud|mediafire|file\.io|temp\.sh|put\.io|sendspace|bashupload|catbox
-    selection_host:
-      Hostname|re: mega(\.nz|\.co\.nz|sync|upload)|\bmega\b|rclone|anonfiles|gofile|transfer\.sh|wetransfer|dropbox|pcloud|mediafire|file\.io|temp\.sh|put\.io|sendspace|bashupload|catbox
     condition: 1 of selection*
   forhunt:
   - forhunt search <paths> -c Firewall -e 1,3,11 --regex 'Application=mega(\.nz|\.co\.nz|sync|upload)|\bmega\b|rclone|anonfiles|gofile|transfer\.sh|wetransfer|dropbox|pcloud|mediafire|file\.io|temp\.sh|put\.io|sendspace|bashupload|catbox' --format llm
   - forhunt search <paths> -c Firewall -e 1,3,11 --regex 'Url=mega(\.nz|\.co\.nz|sync|upload)|\bmega\b|rclone|anonfiles|gofile|transfer\.sh|wetransfer|dropbox|pcloud|mediafire|file\.io|temp\.sh|put\.io|sendspace|bashupload|catbox' --format llm
-  - forhunt search <paths> -c Firewall -e 1,3,11 --regex 'Hostname=mega(\.nz|\.co\.nz|sync|upload)|\bmega\b|rclone|anonfiles|gofile|transfer\.sh|wetransfer|dropbox|pcloud|mediafire|file\.io|temp\.sh|put\.io|sendspace|bashupload|catbox' --format llm
   pivots:
   - BytesSent of the sessions, and the user behind SrcIp
   - rclone, MEGAsync or WinSCP in prefetch and Sysmon 1
@@ -654,7 +651,7 @@ checks:
   - 11
   prerequisites:
   - Firewall or VPN logs collected (syslog server files or the devices own log export)
-  - Application control or web filtering, so that Application, Url or Hostname is filled
+  - Application control or web filtering, so that Application or Url is filled
   logic:
     selection:
       EventID:
@@ -665,13 +662,10 @@ checks:
       Application|re: anydesk|teamviewer|screenconnect|connectwise|splashtop|atera|rustdesk|ngrok|ultraviewer|supremo|logmein|gotoassist|meshcentral|dwservice|remote ?utilities|simplehelp|netsupport|tailscale|zerotier|cloudflared|trycloudflare
     selection_url:
       Url|re: anydesk|teamviewer|screenconnect|connectwise|splashtop|atera|rustdesk|ngrok|ultraviewer|supremo|logmein|gotoassist|meshcentral|dwservice|remote ?utilities|simplehelp|netsupport|tailscale|zerotier|cloudflared|trycloudflare
-    selection_host:
-      Hostname|re: anydesk|teamviewer|screenconnect|connectwise|splashtop|atera|rustdesk|ngrok|ultraviewer|supremo|logmein|gotoassist|meshcentral|dwservice|remote ?utilities|simplehelp|netsupport|tailscale|zerotier|cloudflared|trycloudflare
     condition: 1 of selection*
   forhunt:
   - forhunt search <paths> -c Firewall -e 1-3,11 --regex 'Application=anydesk|teamviewer|screenconnect|connectwise|splashtop|atera|rustdesk|ngrok|ultraviewer|supremo|logmein|gotoassist|meshcentral|dwservice|remote ?utilities|simplehelp|netsupport|tailscale|zerotier|cloudflared|trycloudflare' --format llm
   - forhunt search <paths> -c Firewall -e 1-3,11 --regex 'Url=anydesk|teamviewer|screenconnect|connectwise|splashtop|atera|rustdesk|ngrok|ultraviewer|supremo|logmein|gotoassist|meshcentral|dwservice|remote ?utilities|simplehelp|netsupport|tailscale|zerotier|cloudflared|trycloudflare' --format llm
-  - forhunt search <paths> -c Firewall -e 1-3,11 --regex 'Hostname=anydesk|teamviewer|screenconnect|connectwise|splashtop|atera|rustdesk|ngrok|ultraviewer|supremo|logmein|gotoassist|meshcentral|dwservice|remote ?utilities|simplehelp|netsupport|tailscale|zerotier|cloudflared|trycloudflare' --format llm
   pivots:
   - 'Installation on the host: service 7045, prefetch, Amcache'
   - Is this the support team's tool?

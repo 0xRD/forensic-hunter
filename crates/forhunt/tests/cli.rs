@@ -1749,14 +1749,13 @@ fn firewall_events_read_alike_across_vendors() {
     assert_eq!(up["data"]["User"], "jdoe");
     assert_eq!(up["data"]["SrcIp"], "203.0.113.50");
     assert_eq!(up["data"]["SrcScope"], "external");
-    let ids = |v: &[Value]| -> Vec<u64> {
-        v.iter().map(|e| e["event_id"].as_u64().unwrap()).collect()
-    };
+    let ids =
+        |v: &[Value]| -> Vec<u64> { v.iter().map(|e| e["event_id"].as_u64().unwrap()).collect() };
     assert_eq!(ids(&v), [22, 22, 22, 22, 22, 20, 1, 2, 1, 21]);
     let v = fw_events(&["--log-year", "2024", &fw("HQ/central.syslog")]);
-    assert_eq!(ids(&v), [21, 3, 2, 31, 99, 2]);
+    assert_eq!(ids(&v), [21, 1, 2, 31, 99, 2]);
     assert_eq!(v[2]["timestamp"], "2024-03-11T08:02:00.000000Z");
-    assert_eq!(v[2]["data"]["DstPort"], "3389");
+    assert_eq!(v[2]["data"]["DstPort"], 3389);
     assert!(v[4]["data"]["Message"].as_str().unwrap().contains("cron"));
     // Same query, two vendors.
     let v = fw_events(&["--log-year", "2024", "-e", "2", &fw("HQ")]);
@@ -1782,7 +1781,15 @@ fn firewall_logs_are_found_by_content() {
     let o = forhunt(&["search", "--no-progress", &fw("HQ/application.log")]);
     assert_eq!(o.status.code(), Some(3));
     let id = fw_events(&["-e", "20", &fw("HQ/fortigate.log")])[0]["id"].clone();
-    let raw = ok(&["show", "-q", "-F", "raw", id.as_str().unwrap(), "-p", &fw("HQ")]);
+    let raw = ok(&[
+        "show",
+        "-q",
+        "-F",
+        "raw",
+        id.as_str().unwrap(),
+        "-p",
+        &fw("HQ"),
+    ]);
     assert!(raw.starts_with("date=2024-03-11 time=09:11:00"), "{raw}");
 }
 

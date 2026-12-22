@@ -6517,8 +6517,7 @@
    ],
    "forhunt": [
     "forhunt search <paths> -c Firewall -e 1,3,11 --regex 'Application=mega(\\.nz|\\.co\\.nz|sync|upload)|\\bmega\\b|rclone|anonfiles|gofile|transfer\\.sh|wetransfer|dropbox|pcloud|mediafire|file\\.io|temp\\.sh|put\\.io|sendspace|bashupload|catbox' --format llm",
-    "forhunt search <paths> -c Firewall -e 1,3,11 --regex 'Url=mega(\\.nz|\\.co\\.nz|sync|upload)|\\bmega\\b|rclone|anonfiles|gofile|transfer\\.sh|wetransfer|dropbox|pcloud|mediafire|file\\.io|temp\\.sh|put\\.io|sendspace|bashupload|catbox' --format llm",
-    "forhunt search <paths> -c Firewall -e 1,3,11 --regex 'Hostname=mega(\\.nz|\\.co\\.nz|sync|upload)|\\bmega\\b|rclone|anonfiles|gofile|transfer\\.sh|wetransfer|dropbox|pcloud|mediafire|file\\.io|temp\\.sh|put\\.io|sendspace|bashupload|catbox' --format llm"
+    "forhunt search <paths> -c Firewall -e 1,3,11 --regex 'Url=mega(\\.nz|\\.co\\.nz|sync|upload)|\\bmega\\b|rclone|anonfiles|gofile|transfer\\.sh|wetransfer|dropbox|pcloud|mediafire|file\\.io|temp\\.sh|put\\.io|sendspace|bashupload|catbox' --format llm"
    ],
    "severity": "medium",
    "verified": false,
@@ -6539,8 +6538,7 @@
    ],
    "forhunt": [
     "forhunt search <paths> -c Firewall -e 1-3,11 --regex 'Application=anydesk|teamviewer|screenconnect|connectwise|splashtop|atera|rustdesk|ngrok|ultraviewer|supremo|logmein|gotoassist|meshcentral|dwservice|remote ?utilities|simplehelp|netsupport|tailscale|zerotier|cloudflared|trycloudflare' --format llm",
-    "forhunt search <paths> -c Firewall -e 1-3,11 --regex 'Url=anydesk|teamviewer|screenconnect|connectwise|splashtop|atera|rustdesk|ngrok|ultraviewer|supremo|logmein|gotoassist|meshcentral|dwservice|remote ?utilities|simplehelp|netsupport|tailscale|zerotier|cloudflared|trycloudflare' --format llm",
-    "forhunt search <paths> -c Firewall -e 1-3,11 --regex 'Hostname=anydesk|teamviewer|screenconnect|connectwise|splashtop|atera|rustdesk|ngrok|ultraviewer|supremo|logmein|gotoassist|meshcentral|dwservice|remote ?utilities|simplehelp|netsupport|tailscale|zerotier|cloudflared|trycloudflare' --format llm"
+    "forhunt search <paths> -c Firewall -e 1-3,11 --regex 'Url=anydesk|teamviewer|screenconnect|connectwise|splashtop|atera|rustdesk|ngrok|ultraviewer|supremo|logmein|gotoassist|meshcentral|dwservice|remote ?utilities|simplehelp|netsupport|tailscale|zerotier|cloudflared|trycloudflare' --format llm"
    ],
    "severity": "high",
    "verified": false,
