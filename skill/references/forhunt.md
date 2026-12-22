@@ -235,16 +235,21 @@ Fields, when the line holds them: `SrcIp`, `SrcPort`, `DstIp`, `DstPort`, `NatSr
 `NatSrcPort`, `NatDstIp`, `NatDstPort`, `Protocol`, `Application`, `Action` (the vendor's word),
 `Outcome` (`allowed`, `blocked`, `success`, `failure`), `User`, `Rule`, `SrcZone`, `DstZone`,
 `BytesSent`, `BytesReceived`, `Bytes` (when only the total is given), `Duration`, `Url`, `Threat`, `Severity`, `Message`,
-`Category`, `LogType`, `MsgId`; then the vendor's other fields under their own names.
+`Category`, `LogType`, `MsgId`; then the vendor's other fields under their own names (`Protocol_2`
+when the name is already taken).
 `SrcScope` and `DstScope` are added by forhunt: `internal` for private, loopback, link-local
 and shared (100.64.0.0/10) addresses, else `external`.
-`DirectionUnknown=true` (Cisco ASA): the line closes a connection whose opening is not in the
+`DirectionUnknown=true` (Cisco ASA, TCP / UDP / ICMP): the line closes a connection whose opening is not in the
 file, so `SrcIp` and `DstIp` may be swapped.
 
 Times: a line's own offset is used when it has one. Otherwise it is read as UTC, or in the zone
 given with `--log-tz`. A line without a year gets it from the file's modification date, or
-`--log-year` (the year of the last line). Both guesses are announced on stderr.
+`--log-year` (the year of the last line, in the device's zone). Both guesses are announced on stderr.
 `NoTime=true` marks a line without any time (dated 1970). `show <id> -F raw` prints the line.
+
+In a folder, rotated copies are read too (`fw.log.1`, `pfirewall.log.old`); compressed ones
+(`.gz`...) are not: a warning says how many there are, decompress them first. UTF-16 files are
+read whole into memory.
 
 ## IOCs
 

@@ -32,6 +32,7 @@ pub fn expand(args: &[String], artifacts: &[Box<dyn Artifact>]) -> anyhow::Resul
     let mut out = BTreeSet::new();
     let mut missing = Vec::new();
     let mut errors = Vec::new();
+    let mut compressed: Vec<PathBuf> = Vec::new();
     let claimed = |p: &Path| {
         artifacts.iter().any(|a| a.matches_name(p))
             || artifacts
@@ -49,6 +50,8 @@ pub fn expand(args: &[String], artifacts: &[Box<dyn Artifact>]) -> anyhow::Resul
                 &mut |f| {
                     if claimed(f) {
                         out.insert(f.to_path_buf());
+                    } else if compressed_log(f, artifacts) {
+                        compressed.push(f.to_path_buf());
                     }
                 },
                 &mut errors,
@@ -79,6 +82,13 @@ pub fn expand(args: &[String], artifacts: &[Box<dyn Artifact>]) -> anyhow::Resul
         } else {
             missing.push(arg.clone());
         }
+    }
+    if let Some(first) = compressed.iter().min() {
+        errors.push(format!(
+            "{} compressed log(s) not read, {} first: decompress them to include them",
+            compressed.len(),
+            first.display()
+        ));
     }
     Ok(Expanded {
         files: out.into_iter().collect(),
@@ -125,6 +135,17 @@ fn walk(dir: &Path, f: &mut dyn FnMut(&Path), errors: &mut Vec<String>) {
             }
         }
     }
+}
+
+/// True for a compressed text log (`fw.log.1.gz`), which is not read.
+fn compressed_log(p: &Path, artifacts: &[Box<dyn Artifact>]) -> bool {
+    p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        ["gz", "bz2", "xz", "zst"]
+            .iter()
+            .any(|z| e.eq_ignore_ascii_case(z))
+    }) && artifacts
+        .iter()
+        .any(|a| a.maybe_name(&p.with_extension("")))
 }
 
 /// The first 8 KiB of a file.

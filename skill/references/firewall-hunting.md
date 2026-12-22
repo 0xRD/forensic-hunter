@@ -20,7 +20,7 @@ original line (`forhunt show <id> -F raw`), and say how many lines were not unde
 | Did they change the appliance? | 42, then 50 for restarts and firmware |
 | Where did they go inside? | 1 and 2 with both scopes `internal`, if zones are filtered |
 | Which host talks to the C2? | 1 and 2 towards the address, 10 with `SrcScope=internal` |
-| How much left? | `BytesSent` on 1, summed per pair of addresses |
+| How much left? | `BytesSent` on 1 (`Bytes`, both ways, on Cisco ASA), summed per pair of addresses |
 
 ## Before anything else
 
@@ -45,6 +45,7 @@ forhunt search E -c Firewall -e 20,30 -f SrcScope=external --fields t,user,src  
 forhunt search E -c Firewall -e 22,31 -n 0 | tail -1                            # failures: top users and sources
 forhunt search E -c Firewall -e 10 -f Outcome=allowed                           # seen and not blocked
 forhunt search E -c Firewall -f 'BytesSent>=104857600' -f DstScope=external     # large uploads
+forhunt search E -c Firewall -f 'Bytes>=104857600' -f DstScope=external         # Cisco ASA: both ways in one total
 forhunt checklist E -k references/checklists/checklists.json --tactic firewall --actionable
 ```
 

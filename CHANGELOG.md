@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.0 (unreleased)
+## 0.9.0 (2026-12-22)
 
 Firewall and VPN logs (beta), in the same timeline as the hosts. If a line is misread,
 please open an issue with a few anonymised lines.
@@ -17,6 +17,10 @@ please open an issue with a few anonymised lines.
 - `--log-tz` and `--log-year` for lines that name no zone or year; forhunt warns when it
   has to guess.
 - Sigma rules with `category: firewall` run on these logs.
+- Rotated copies (`fw.log.1`, `pfirewall.log.old`), UTF-16 files and logs with NUL bytes are
+  read. Compressed logs are not: a warning counts them.
+- Reviewed before release with several million mutated lines: a line cannot stop the run, and
+  text typed by a user (`%ASA-...`, `CEF:...`) cannot pass for another firewall's line.
 
 Skill:
 - 32 firewall and VPN checks (FH-FW-001 to 032) and a reading guide
@@ -31,7 +35,8 @@ IOC extraction:
   computers in the evidence) are marked and listed last; `--public` leaves
   them out. `--type`, `--sort count|rare|first`, `--defang`, the filters of
   `search`, and `-F llm|jsonl|csv`. Same extraction rules as the IOCs tab of
-  forhunt-viewer 0.11.0. Nothing is sent anywhere.
+  forhunt-viewer 0.11.0. International host names are given in their DNS form
+  (`xn--...`). Nothing is sent anywhere.
 - Library: `forhunt_core::ioc` (`Extractor`, `internal`, `defang`).
 
 ## 0.8.1 (2026-11-27)
