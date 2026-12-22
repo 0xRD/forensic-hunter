@@ -186,6 +186,14 @@ impl Hive {
                 }
                 if fits && is_key(&applied, root) {
                     data = applied;
+                    if entries[0].0.seq != secondary {
+                        warnings.push(format!(
+                            "transaction logs start at entry {}, the hive needs them from \
+                             {secondary}: a log file is missing (.LOG1 and .LOG2 go together), \
+                             some changes were not replayed and the hive may be inconsistent",
+                            entries[0].0.seq
+                        ));
+                    }
                     if cut != before {
                         warnings.push(format!(
                             "transaction logs have a gap: replayed {cut} of {before} entries"
@@ -571,6 +579,26 @@ mod tests {
         assert_eq!(seqs, [521, 522, 523]);
         log[512 + 100] ^= 1;
         assert!(log_entries(&log).is_empty());
+    }
+
+    #[test]
+    fn says_when_the_first_log_is_missing() {
+        let mut d = vec![0u8; BINS];
+        d[..4].copy_from_slice(b"regf");
+        d[4..8].copy_from_slice(&12u32.to_le_bytes());
+        d[8..12].copy_from_slice(&10u32.to_le_bytes());
+        d.extend((-16i32).to_le_bytes());
+        d.extend(b"nk");
+        d.extend([0; 10]);
+        let log = |seqs: &[u32]| {
+            let mut l = vec![0u8; 512];
+            l[..4].copy_from_slice(b"regf");
+            seqs.iter().for_each(|s| l.extend(entry(*s)));
+            l
+        };
+        let open = |logs: &[Vec<u8>]| Hive::open(d.clone(), logs).unwrap().1;
+        assert!(open(&[log(&[10, 11]), log(&[12])]).is_empty());
+        assert!(open(&[log(&[12])])[0].contains("a log file is missing"));
     }
 
     #[test]

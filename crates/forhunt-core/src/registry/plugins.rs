@@ -79,6 +79,10 @@ const NAMED: &[(&str, &[&str])] = &[
         "Microsoft\\Windows NT\\CurrentVersion\\Windows",
         &["AppInit_DLLs", "Load", "Run"],
     ),
+    (
+        "Wow6432Node\\Microsoft\\Windows NT\\CurrentVersion\\Windows",
+        &["AppInit_DLLs"],
+    ),
 ];
 
 /// The live control set (`ControlSet001` if `Select` is unreadable).
@@ -118,16 +122,17 @@ pub(super) fn run(root: &Key<'_, '_>, all_keys: bool, emit: Emit<'_>) {
         }
     }
     // SOFTWARE keeps these at the root, user hives under `Software`.
-    let (soft, prefix) = match root.subkey("Software") {
-        Some(s) => (s, "Software\\"),
-        None => (*root, ""),
-    };
-    software_info(&soft, prefix, emit);
-    autoruns(&soft, prefix, emit);
-    tasks(&soft, prefix, emit);
-    networks(&soft, prefix, emit);
-    userassist(&soft, prefix, emit);
-    mru(&soft, prefix, emit);
+    // A key named `Software` in SOFTWARE itself must not hide the rest.
+    let user = root.subkey("Software").map(|s| (s, "Software\\"));
+    let machine = (user.is_none() || root.subkey("Microsoft").is_some()).then_some((*root, ""));
+    for (soft, prefix) in machine.into_iter().chain(user) {
+        software_info(&soft, prefix, emit);
+        autoruns(&soft, prefix, emit);
+        tasks(&soft, prefix, emit);
+        networks(&soft, prefix, emit);
+        userassist(&soft, prefix, emit);
+        mru(&soft, prefix, emit);
+    }
     amcache(root, emit);
     accounts(root, emit);
     if all_keys {
@@ -336,6 +341,17 @@ fn autoruns(soft: &Key<'_, '_>, prefix: &str, emit: Emit<'_>) {
             r.s("Name", v.name()).s("Command", v.text());
             emit(r);
         }
+        // `RunOnceEx` keeps its commands one level down.
+        if sub.ends_with("RunOnceEx") {
+            for step in k.subkeys() {
+                let path = format!("{path}\\{}", step.name());
+                for v in step.values() {
+                    let mut r = Rec::new(EID_AUTORUN, step.last_write(), &path);
+                    r.s("Name", v.name()).s("Command", v.text());
+                    emit(r);
+                }
+            }
+        }
     }
     for (sub, names) in NAMED {
         let Some(k) = soft.open(sub) else {
@@ -471,6 +487,22 @@ fn userassist(soft: &Key<'_, '_>, prefix: &str, emit: Emit<'_>) {
         for v in c.values() {
             let name = rot13(&v.name());
             let d = v.data();
+            // XP and Vista: 16 bytes, the count starts at 5.
+            let old = ["UEME_RUNPATH:", "UEME_RUNPIDL:", "UEME_RUNCPL:"]
+                .iter()
+                .find_map(|p| name.strip_prefix(p));
+            if let (Some(target), 16) = (old, d.len()) {
+                let last = u64_at(&d, 8).and_then(filetime);
+                let mut r = Rec::new(EID_USERASSIST, last.unwrap_or(c.last_write()), &path);
+                r.s("ExePath", target)
+                    .n(
+                        "RunCount",
+                        u32_at(&d, 4).unwrap_or(0).saturating_sub(5) as u64,
+                    )
+                    .flag("NoRunTime", last.is_none());
+                emit(r);
+                continue;
+            }
             // Windows 7 and later: 72 bytes.
             if name.starts_with("UEME_") || d.len() < 68 {
                 continue;
@@ -510,16 +542,56 @@ fn mru(soft: &Key<'_, '_>, prefix: &str, emit: Emit<'_>) {
     }
 }
 
+/// `0000` and the SHA-1 of the file's first 31 MiB.
+fn amcache_sha1(id: Option<String>) -> Option<String> {
+    id.map(|s| match s.strip_prefix("0000") {
+        Some(h) if h.len() == 40 => h.to_string(),
+        _ => s,
+    })
+}
+
+/// Windows 8 and the first Windows 10: one key per file under its volume,
+/// values named by number.
+fn amcache_old(root: &Key<'_, '_>, emit: Emit<'_>) {
+    let Some(k) = root.open("Root\\File") else {
+        return;
+    };
+    for volume in k.subkeys() {
+        for f in volume.subkeys() {
+            let path = format!("Root\\File\\{}\\{}", volume.name(), f.name());
+            let time = |n| {
+                f.value(n)
+                    .and_then(|v| u64_at(&v.data(), 0))
+                    .and_then(filetime)
+            };
+            let mut r = Rec::new(EID_AMCACHE, f.last_write(), &path);
+            r.opt("ExePath", f.text("15"))
+                .opt("Sha1", amcache_sha1(f.text("101")))
+                .opt("Publisher", f.text("1"))
+                .opt("ProductName", f.text("0"))
+                .opt("Version", f.text("5"))
+                .time("FileModified", time("17").or_else(|| time("11")))
+                .time("FileCreated", time("12"))
+                .time(
+                    "LinkDate",
+                    f.value("f")
+                        .and_then(|v| v.u32())
+                        .map(|s| Ts(s as i64 * 10_000_000)),
+                )
+                .opt("Size", f.value("6").map(|v| v.text()));
+            emit(r);
+        }
+    }
+}
+
 fn amcache(root: &Key<'_, '_>, emit: Emit<'_>) {
+    amcache_old(root, emit);
     let Some(k) = root.open("Root\\InventoryApplicationFile") else {
         return;
     };
     for f in k.subkeys() {
         let path = format!("Root\\InventoryApplicationFile\\{}", f.name());
-        let sha1 = f.text("FileId").map(|s| match s.strip_prefix("0000") {
-            Some(h) if h.len() == 40 => h.to_string(),
-            _ => s,
-        });
+        let sha1 = amcache_sha1(f.text("FileId"));
         let mut r = Rec::new(EID_AMCACHE, f.last_write(), &path);
         r.opt("ExePath", f.text("LowerCaseLongPath"))
             .opt("Sha1", sha1)
@@ -538,40 +610,160 @@ fn accounts(root: &Key<'_, '_>, emit: Emit<'_>) {
     let Some(users) = root.open("SAM\\Domains\\Account\\Users") else {
         return;
     };
-    let Some(names) = users.subkey("Names") else {
-        return;
-    };
-    for n in names.subkeys() {
+    // Read once: looking a key up reads the whole list.
+    let mut by_rid = std::collections::BTreeMap::new();
+    let mut names = None;
+    for k in users.subkeys() {
+        let name = k.name();
+        if name.eq_ignore_ascii_case("Names") {
+            names = Some(k);
+        } else if let Ok(rid) = u32::from_str_radix(&name, 16) {
+            by_rid.insert(rid, k);
+        }
+    }
+    for n in names.iter().flat_map(|n| n.subkeys()) {
         // The RID is the type of the key's default value.
         let Some(rid) = n.value("").map(|v| v.kind()) else {
             continue;
         };
-        let Some(u) = users.subkey(&format!("{rid:08X}")) else {
-            continue;
-        };
-        let Some(f) = u.value("F").map(|v| v.data()) else {
-            continue;
-        };
-        let t = |o| u64_at(&f, o).and_then(filetime);
-        let flags = u16_at(&f, 56).unwrap_or(0);
-        let path = format!("SAM\\Domains\\Account\\Users\\{rid:08X}");
-        let mut r = Rec::new(EID_ACCOUNT, t(8).unwrap_or(u.last_write()), &path);
-        r.s("User", n.name())
-            .n("Rid", rid as u64)
-            .time("LastLogon", t(8))
-            .time("PasswordSet", t(24))
-            .time("LastFailedLogon", t(40))
-            .n("LogonCount", u16_at(&f, 66).unwrap_or(0) as u64)
-            .n("FailedCount", u16_at(&f, 64).unwrap_or(0) as u64)
-            .flag("Disabled", flags & 1 != 0)
-            .time("AccountCreated", Some(n.last_write()));
-        emit(r);
+        if let Some(u) = by_rid.remove(&rid) {
+            account(rid, &u, n.name(), Some(n.last_write()), emit);
+        }
     }
+    // An account left out of `Names` is hidden from the user tools.
+    for (rid, u) in by_rid {
+        let name = u.value("V").and_then(|v| {
+            let v = v.data();
+            let at = 0xCC + u32_at(&v, 0x0C)? as usize;
+            let raw = v.get(at..at.checked_add(u32_at(&v, 0x10)? as usize)?)?;
+            let mut text = Vec::new();
+            crate::ntfs::record::push_utf16(&mut text, raw);
+            String::from_utf8(text).ok()
+        });
+        account(rid, &u, name.unwrap_or_default(), None, emit);
+    }
+}
+
+fn account(rid: u32, u: &Key<'_, '_>, name: String, created: Option<Ts>, emit: Emit<'_>) {
+    let Some(f) = u.value("F").map(|v| v.data()) else {
+        return;
+    };
+    let t = |o| u64_at(&f, o).and_then(filetime);
+    let flags = u16_at(&f, 56).unwrap_or(0);
+    let path = format!("SAM\\Domains\\Account\\Users\\{rid:08X}");
+    let mut r = Rec::new(EID_ACCOUNT, t(8).unwrap_or(u.last_write()), &path);
+    r.s("User", name)
+        .n("Rid", rid as u64)
+        .time("LastLogon", t(8))
+        .time("PasswordSet", t(24))
+        .time("LastFailedLogon", t(40))
+        .n("LogonCount", u16_at(&f, 66).unwrap_or(0) as u64)
+        .n("FailedCount", u16_at(&f, 64).unwrap_or(0) as u64)
+        .flag("Disabled", flags & 1 != 0)
+        .flag("NotInNames", created.is_none())
+        .time("AccountCreated", created);
+    emit(r);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gen_registry as generator;
+    use generator::Key as K;
+
+    const T: u64 = 0x01DA_0000_0000_0000;
+
+    /// The events of a hive as `eid name=value ...` lines, and its damage.
+    fn events(root: K) -> (Vec<String>, (u64, bool)) {
+        let (hive, _) = Hive::open(generator::hive(&root, "x", 1), &[]).unwrap();
+        let r = hive.reader();
+        let mut out = Vec::new();
+        run(&r.root().unwrap(), false, &mut |rec| {
+            let mut l = rec.eid.to_string();
+            for f in &rec.fields {
+                l.push_str(&format!(" {}={}", f.name, f.value.as_str()));
+            }
+            out.push(l);
+        });
+        (out, r.damage())
+    }
+
+    #[test]
+    fn a_software_key_does_not_hide_the_machine_hive() {
+        let run = ["Microsoft", "Windows", "CurrentVersion"];
+        let hive = |extra: bool| {
+            let k = K::new("ROOT", T).path(&run, K::new("Run", T).sz("a", "evil.exe"));
+            if extra {
+                k.sub(K::new("Software", T))
+            } else {
+                k
+            }
+        };
+        let (plain, _) = events(hive(false));
+        assert_eq!(plain.len(), 1);
+        assert_eq!(events(hive(true)).0, plain);
+        // A user hive is read once, under its prefix.
+        let mut path = vec!["Software"];
+        path.extend(run);
+        let user = K::new("ROOT", T).path(&path, K::new("Run", T).sz("a", "evil.exe"));
+        let (user, _) = events(user);
+        assert_eq!(user.len(), 1);
+        assert!(user[0].contains("KeyPath=Software\\Microsoft"), "{user:?}");
+    }
+
+    #[test]
+    fn every_account_of_a_large_domain_and_hidden_ones() {
+        let mut names = K::new("Names", T);
+        let mut users = K::new("Users", T);
+        for i in 0..2000u32 {
+            users = users.sub(K::new(&format!("{:08X}", 1000 + i), T).bin("F", vec![0; 80]));
+            names = names.sub(K::new(&format!("u{i}"), T).typed("", 1000 + i));
+        }
+        let mut v = vec![0u8; 0xCC];
+        v[0x10] = 12;
+        v.extend("ghost$".encode_utf16().flat_map(u16::to_le_bytes));
+        users = users.sub(K::new("00002000", T).bin("F", vec![0; 80]).bin("V", v));
+        let root = K::new("ROOT", T).path(&["SAM", "Domains", "Account"], users.sub(names));
+        let (ev, damage) = events(root);
+        assert_eq!((ev.len(), damage), (2001, (0, false)));
+        let hidden: Vec<_> = ev.iter().filter(|e| e.contains("NotInNames")).collect();
+        assert_eq!(hidden.len(), 1);
+        assert!(hidden[0].contains("User=ghost$ Rid=8192"), "{hidden:?}");
+    }
+
+    #[test]
+    fn formats_of_older_windows() {
+        let cv = ["Software", "Microsoft", "Windows", "CurrentVersion"];
+        let mut count = vec![0u8; 16];
+        count[4] = 8;
+        count[8..].copy_from_slice(&T.to_le_bytes());
+        let ua = K::new("Count", T)
+            .bin("HRZR_EHACNGU:P:\\rivy.rkr", count.clone())
+            .bin("HRZR_PGYFRFFVBA", count);
+        let mut path = cv.to_vec();
+        path.extend(["Explorer", "UserAssist", "{x}"]);
+        let (ev, _) = events(K::new("ROOT", T).path(&path, ua));
+        assert_eq!(ev.len(), 1, "{ev:?}");
+        assert!(ev[0].contains("ExePath=C:\\evil.exe RunCount=3"), "{ev:?}");
+
+        let mut path = cv.to_vec();
+        path.push("RunOnceEx");
+        let (ev, _) = events(K::new("ROOT", T).path(&path, K::new("0001", T).sz("1", "||x.exe")));
+        assert!(
+            ev[0].contains("RunOnceEx\\0001 Name=1 Command=||x.exe"),
+            "{ev:?}"
+        );
+
+        let sha = "0123456789012345678901234567890123456789";
+        let f = K::new("1000", T)
+            .sz("15", "C:\\evil.exe")
+            .sz("101", &format!("0000{sha}"));
+        let (ev, _) = events(K::new("{r}", T).path(&["Root", "File", "{vol}"], f));
+        assert!(
+            ev[0].contains(&format!("ExePath=C:\\evil.exe Sha1={sha}")),
+            "{ev:?}"
+        );
+    }
 
     #[test]
     fn decodes_names() {

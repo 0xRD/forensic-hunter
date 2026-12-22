@@ -272,6 +272,41 @@ fn child(dir: &Path, name: &str) -> Option<PathBuf> {
         .map(|e| e.path())
 }
 
+/// Whether `path` is where a volume rooted at `root` would have it. Another
+/// machine's folder can sit beside `Windows` (`case/Windows`, `case/HOST-B`):
+/// no name is better than the wrong one.
+fn same_volume(root: &Path, path: &Path) -> bool {
+    const FOLDERS: &[&str] = &[
+        "Windows",
+        "Windows.old",
+        "Users",
+        "Documents and Settings",
+        "ProgramData",
+        "Program Files",
+        "Program Files (x86)",
+        "Recovery",
+        "PerfLogs",
+        "$Extend",
+        "%24Extend",
+        "$Recycle.Bin",
+        "System Volume Information",
+        // Artifact folders some collectors add.
+        "Prefetch",
+        "Registry",
+        "MFT",
+        "UsnJrnl",
+    ];
+    let mut rel = path.strip_prefix(root).unwrap_or(path).components();
+    match (rel.next(), rel.next()) {
+        (Some(first), Some(_)) => {
+            let first = first.as_os_str().to_string_lossy();
+            FOLDERS.iter().any(|f| first.eq_ignore_ascii_case(f))
+        }
+        // The volume's own files (`$MFT`).
+        _ => true,
+    }
+}
+
 fn system_hive(path: &Path) -> Option<PathBuf> {
     let beside = path.parent().and_then(|d| {
         let d = if d.as_os_str().is_empty() {
@@ -283,6 +318,9 @@ fn system_hive(path: &Path) -> Option<PathBuf> {
     });
     beside.filter(|p| p.is_file()).or_else(|| {
         path.ancestors().skip(1).find_map(|a| {
+            if !same_volume(a, path) {
+                return None;
+            }
             let a = if a.as_os_str().is_empty() {
                 Path::new(".")
             } else {
@@ -318,6 +356,17 @@ pub(crate) fn iso(ts: Ts) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_host_name_stays_on_its_volume() {
+        let ok = |root: &str, p: &str| same_volume(Path::new(root), Path::new(p));
+        assert!(ok("case", "case/$MFT"));
+        assert!(ok("case", "case/$Extend/$J"));
+        assert!(ok("case", "case/users/bob/NTUSER.DAT"));
+        assert!(ok("", "Windows/Prefetch/A.pf"));
+        assert!(!ok("case", "case/HOST-B_triage/prefetch/A.pf"));
+        assert!(!ok("case", "case/HOST-B/Windows/Prefetch/A.pf"));
+    }
 
     #[test]
     fn only_user_hives_in_a_profile_have_an_owner() {

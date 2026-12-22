@@ -32,3 +32,13 @@ pub use event::{EventView, Field, Val};
 pub use filter::Filter;
 pub use id::{EventRef, FileKey};
 pub use time::Ts;
+
+// The fixture generators, to build the odd cases the tests need.
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../../tools/evtx-gen/src/pst.rs"]
+mod gen_pst;
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../../tools/evtx-gen/src/registry.rs"]
+mod gen_registry;
