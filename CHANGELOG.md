@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.1 (2026-12-22)
 
 Fixes from a full audit of 0.9.0 (one pass using the program against independent
 parsers, two reading the code). On intact evidence the events are the same as before;
@@ -39,11 +39,15 @@ Sigma, Hayabusa, IOC, filters:
   event id, host and time: a log of another machine gave ids of unrelated events. An
   unknown level is shown.
 - IOC: hosts in a host field are kept whatever their case or suffix; every delegated
-  top-level domain is public; `--public` says how many it left out (`internal_left_out`).
+  top-level domain is public; indicators in `[INFO] ...` messages, `\??\UNC\` paths and
+  `outside/8.8.8.8(443)` are found; `--public` says how many it left out (`internal_left_out`).
 - `--until` includes the microsecond it names. `Name=value` ignores blanks at the ends
   (`NtLmSsp `). A payload field no longer hides the System value of the same name, and
   every value of a repeated field counts (`Name[2]` in the output). Empty `-e`, `-c` and
   `--computer` are errors, not "everything".
+
+Skill:
+- The checklists need forhunt 0.9.1: update both.
 
 Evidence:
 - No output can overwrite a log or another artifact, even one that was not named in the
