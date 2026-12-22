@@ -218,6 +218,13 @@ check in `references/checklists/<tactic>.yaml`:
 Keep a running list of entities (accounts, hosts, IPs, processes, hashes)
 and a draft timeline of key events as you go.
 
+List the IOCs of the evidence, then pivot on those that matter (an extracted
+value is only something the logs mention; `n` and `ids` lead to its events):
+```bash
+forhunt ioc E --public                                  # external addresses, domains, URLs, hashes, e-mails
+forhunt ioc E --since <start> --until <end> -T ip,url   # of the incident window, internal ones marked
+```
+
 Useful pivots:
 ```bash
 forhunt search E -e 4624,4625,4648,4672 -f TargetUserName=bob             # one account
@@ -254,7 +261,7 @@ guide (MACB, journal reasons, timestomping): `references/ntfs-hunting.md`.
 Write the report from `references/report-template.md`: executive summary,
 evidence and hashes (re-hash: `hashes-after.txt` must match), key findings,
 full chronological timeline table (UTC time, host, account, event ref id,
-description, ATT&CK technique, confidence), attack narrative, IOCs, checklist
+description, ATT&CK technique, confidence), attack narrative, IOCs (from `forhunt ioc`, only those tied to a finding), checklist
 coverage table (counts per status per tactic, from checklist-status.md), gaps
 and blind spots, recommendations.
 

@@ -48,6 +48,10 @@ for the picture.
   artifact, in one pass: no Hayabusa binary. Rules are picked per channel
   and event id and gated by their literals: 599 sample logs against 4,686
   rules in 0.8 s.
+- **IOC extraction**: `forhunt ioc` lists the addresses, domains, URLs, hashes
+  and e-mail addresses of every artifact, with their events, and tells public
+  ones from internal ones. Version numbers, file names and other look-alikes
+  are left out.
 - **Extensible**: an `Artifact`/`Source` abstraction ready for LNK, jump lists
   and shellbags.
 
@@ -109,6 +113,8 @@ forhunt parse   ./evidence -F csv --computer WS-07 -o ws07.csv   # one host only
 forhunt parse   ./evidence -F csv -O out/ --split host   # one file per host (or --split file)
 forhunt sigma   ./evidence --min-level medium -g     # Sigma detections (built in)
 forhunt sigma   ./evidence -R my-rules/              # your own rules
+forhunt ioc     ./evidence --public                  # IOCs: IPs, domains, URLs, hashes, e-mails
+forhunt ioc     ./evidence -T ip,domain --defang -F csv -o iocs.csv   # to share
 forhunt hayabusa hayabusa.jsonl -p ./evidence        # normalise Hayabusa output
 forhunt search  ./evidence -c MFT -e 16 -f SiLtFn=true   # timestomped files ($MFT)
 forhunt search  ./evidence -c Prefetch -f 'ExePath~\USERS\'   # programs run from a profile

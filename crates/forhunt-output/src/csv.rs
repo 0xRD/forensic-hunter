@@ -20,7 +20,8 @@ pub const HEADER: &[u8] = b"RecordNumber,EventRecordId,TimeCreated,EventId,Level
 Computer,UserId,MapDescription,UserName,RemoteHost,PayloadData1,PayloadData2,PayloadData3,PayloadData4,PayloadData5,\
 PayloadData6,ExecutableInfo,HiddenRecord,SourceFile,Keywords,Payload,ForhuntId\n";
 
-fn cell(out: &mut Vec<u8>, s: &str) {
+/// Appends one cell, quoted when it has to be.
+pub fn cell(out: &mut Vec<u8>, s: &str) {
     if s.bytes().any(|b| matches!(b, b',' | b'"' | b'\n' | b'\r')) {
         out.push(b'"');
         for &b in s.as_bytes() {

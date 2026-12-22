@@ -14,9 +14,10 @@ read-only, positional reads).
 | `parse` | every event (machine use only) | `jsonl` |
 | `hayabusa <file>` | normalise Hayabusa JSON/JSONL output, attach forhunt ids (`-p <evtx dir>`); `-g` groups per rule and host | `llm`, cap 200 |
 | `sigma <paths>` | run Sigma / Hayabusa rules (installed hayabusa-rules and your own, `-R DIR`), built in; `-g` groups per rule and host, `--min-level`, `--rule-id`, `--list-rules`, `-F jsonl` for full events. See `sigma-rules.md` | `llm`, cap 200 (most severe kept) |
+| `ioc <paths>` | IP addresses, domains, URLs, file hashes and e-mail addresses of every artifact, with their events (section IOCs below) | `llm`, 25 per type |
 | `checklist <paths> -k checklists.json` | one-pass sweep of every detection check: log source coverage, query hits, pre-filled status file (`-F md|json`, `--tactic`, `--actionable` for HIT?/REVIEW rows only); per query: source events, covered events (tested fields present), matches | markdown |
 
-## Filters (search, timeline, stats)
+## Filters (search, timeline, stats, ioc)
 
 | Option | Meaning |
 |---|---|
@@ -244,6 +245,33 @@ Times: a line's own offset is used when it has one. Otherwise it is read as UTC,
 given with `--log-tz`. A line without a year gets it from the file's modification date, or
 `--log-year` (the year of the last line). Both guesses are announced on stderr.
 `NoTime=true` marks a line without any time (dated 1970). `show <id> -F raw` prints the line.
+
+## IOCs
+
+`forhunt ioc <paths>` takes the filters above, and:
+
+| Option | Meaning |
+|---|---|
+| `-T, --type ip,domain,url,hash,email` | only these types (also `ipv4`, `ipv6`, `md5`, `sha1`, `sha256`) |
+| `--public` | leave out internal ones: private and reserved addresses, internal names, domains of the computers in the evidence |
+| `--sort count\|rare\|first` | most events first (default), fewest first, first seen first |
+| `--defang` | `1[.]1[.]1[.]1`, `hxxps://evil[.]com/a`: for a report or a mail |
+| `-n N` | per type (default 25 in `llm`, no cap in `jsonl` and `csv`; 0 = no cap) |
+
+```json
+{"ioc":"203.0.113.50","type":"IPv4","n":38,"first":"2024-03-11T10:00:00.000000Z","last":"2024-03-11T10:10:02.000000Z","h":["WS-07.contoso.local"],"f":["IpAddress"],"ids":["4a2aa2ed:53276"],"internal":"documentation address"}
+```
+`n` counts events (one event counts once), `h` hosts, `f` the fields it was
+found in, `ids` the 5 earliest events, `internal` why it is not a public one
+(absent: public, or a hash or e-mail address). `h` and `f` stop at 5 names;
+`h_n` / `f_n` then give the total. The summary counts IOCs per type.
+
+An extracted value is something the logs mention, not something malicious.
+Left out on purpose: version numbers, file names, namespaces, GUIDs, import
+hashes, account names. A bare domain under a rare or file-like ending
+(`evil.zip`) is only listed when its field or a URL says that it is a host,
+and values inside encoded commands (`-enc ...`) are not decoded: a missing IOC
+is not proof of absence.
 
 ## Order and counts
 

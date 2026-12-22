@@ -18,6 +18,7 @@ pub mod firewall;
 pub mod id;
 pub mod input;
 pub(crate) mod io;
+pub mod ioc;
 pub mod mail;
 pub mod normalize;
 pub mod ntfs;

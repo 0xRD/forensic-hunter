@@ -22,6 +22,18 @@ Skill:
 - 32 firewall and VPN checks (FH-FW-001 to 032) and a reading guide
   (`references/firewall-hunting.md`). The checklists now need forhunt 0.9.0.
 
+IOC extraction:
+- `forhunt ioc <evidence>` (alias `iocs`): lists the IP addresses, domains,
+  URLs, MD5 / SHA-1 / SHA-256 hashes and e-mail addresses found in every
+  artifact, each with its number of events, first and last time, hosts, the
+  fields it was in and its earliest event ids (`forhunt show <id>`). Internal
+  values (private and reserved addresses, internal names, the domains of the
+  computers in the evidence) are marked and listed last; `--public` leaves
+  them out. `--type`, `--sort count|rare|first`, `--defang`, the filters of
+  `search`, and `-F llm|jsonl|csv`. Same extraction rules as the IOCs tab of
+  forhunt-viewer 0.11.0. Nothing is sent anywhere.
+- Library: `forhunt_core::ioc` (`Extractor`, `internal`, `defang`).
+
 ## 0.8.1 (2026-11-27)
 
 Audit of the Sigma engine (also used by forhunt-viewer): rule files from a

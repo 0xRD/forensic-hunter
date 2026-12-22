@@ -22,6 +22,7 @@ fn main() -> ExitCode {
         cli::Cmd::Show(a) => cmd::show::run(a),
         cli::Cmd::Hayabusa(a) => cmd::hayabusa::run(a),
         cli::Cmd::Sigma(a) => cmd::sigma::run(a),
+        cli::Cmd::Ioc(a) => cmd::ioc::run(a),
         cli::Cmd::Checklist(a) => cmd::checklist::run(a),
     };
     match r {
