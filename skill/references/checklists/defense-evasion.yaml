@@ -474,7 +474,7 @@ checks:
     condition: 1 of selection_*
   forhunt:
   - forhunt search <paths> --channel "Microsoft-Windows-Windows Defender/Operational" --event-id 5007
-    --field NewValue~Exclusions --format llm
+    --field 'New Value~Exclusions' --format llm
   - forhunt search <paths> --channel "Microsoft-Windows-Windows Defender/Operational" --event-id 5007
     --format llm --limit 300
   - forhunt search <paths> --channel "Microsoft-Windows-Windows Defender/Operational" --event-id 5013
@@ -887,6 +887,8 @@ checks:
       - 2004
       - 2071
       - 2097
+    selection_change:
+      EventID: 2005
     selection_delete:
       EventID:
       - 2006
@@ -909,6 +911,8 @@ checks:
   forhunt:
   - forhunt search <paths> --channel "Microsoft-Windows-Windows Firewall With Advanced Security/Firewall"
     --event-id 2004,2071,2097 --format llm
+  - forhunt search <paths> --channel "Microsoft-Windows-Windows Firewall With Advanced Security/Firewall"
+    --event-id 2005 --format llm
   - forhunt search <paths> --channel "Microsoft-Windows-Windows Firewall With Advanced Security/Firewall"
     --event-id 2033,2059,2032,2060 --format llm
   - forhunt search <paths> --channel "Microsoft-Windows-Windows Firewall With Advanced Security/Firewall"
@@ -1349,7 +1353,8 @@ checks:
   forhunt:
   - forhunt stats <paths> --format llm
   - forhunt timeline <paths> --since 2024-05-01T10:00:00Z --until 2024-05-01T12:00:00Z --format llm
-  - forhunt search <paths> --channel Security --event-id 1102,104,1100 --format llm
+  - forhunt search <paths> --channel Security --event-id 1102,1100,4616 --format llm
+  - forhunt search <paths> --channel System --event-id 104 --format llm
   pivots:
   - Use forhunt stats gap output per channel and note start/end timestamps of each gap
   - Compare gaps with 1102 / 104 / 1100 and 6005/6006/6008 (boot and shutdown) to separate clearing, reboot

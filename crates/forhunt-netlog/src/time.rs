@@ -332,6 +332,22 @@ pub fn any(s: &str) -> Option<(Stamp, &str)> {
     iso(s).or_else(|| month_first(s))
 }
 
+/// `s`, when `AM` or `PM` follows its time, on 24 hours.
+pub fn half_day(mut s: Stamp, rest: &str) -> Stamp {
+    let mut words = rest.split_whitespace();
+    let pm = match words.next() {
+        Some(w) if w.eq_ignore_ascii_case("pm") => 12,
+        Some(w) if w.eq_ignore_ascii_case("am") => 0,
+        _ => return s,
+    };
+    let h = s.secs.rem_euclid(86_400) / 3600;
+    if (1..=12).contains(&h) {
+        s.secs += (h % 12 + pm - h) * 3600;
+    }
+    s.offset = s.offset.or_else(|| zone(words.next()?));
+    s
+}
+
 /// `03/01/2024:12:00:00`: month first unless that is impossible or
 /// `month` (from the syslog header) says otherwise.
 pub fn slashed(s: &str, month: Option<u32>) -> Option<(Stamp, &str)> {
@@ -365,7 +381,17 @@ pub fn epoch(s: &str) -> Option<Stamp> {
         9..=10 => 1,
         12..=13 => 1_000,
         15..=16 => 1_000_000,
-        18..=19 => 1_000_000_000,
+        // A Windows FILETIME, to 2057, when it gets one more digit.
+        18 => {
+            let v = v - 116_444_736_000_000_000;
+            return (v >= 0).then(|| Stamp {
+                secs: v / 10_000_000,
+                nanos: (v % 10_000_000) as u32 * 100,
+                offset: Some(0),
+                year: true,
+            });
+        }
+        19 => 1_000_000_000,
         _ => return None,
     };
     let mut nanos = (v % unit) * (1_000_000_000 / unit);

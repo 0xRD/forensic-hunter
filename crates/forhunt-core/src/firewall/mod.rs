@@ -29,6 +29,7 @@ use std::sync::{Arc, OnceLock};
 use anyhow::Context;
 use forhunt_netlog::time::Stamp;
 use forhunt_netlog::{Conn, F, Record};
+use rayon::prelude::*;
 
 use crate::artifact::{Artifact, ParseOptions, Sink, Source, UnitReport};
 use crate::event::{EventView, Field, Val};
@@ -238,7 +239,8 @@ fn is_firewall_log(head: &[u8]) -> bool {
 fn unrotated(name: &str) -> &str {
     let mut base = name;
     loop {
-        let mut b = base.trim_end_matches(|c: char| c.is_ascii_digit() || c == '-' || c == '.');
+        let mut b =
+            base.trim_end_matches(|c: char| c.is_ascii_digit() || matches!(c, '-' | '.' | '_'));
         for end in [".old", ".bak", ".orig", ".prev"] {
             b = b.strip_suffix(end).unwrap_or(b);
         }
@@ -270,7 +272,8 @@ impl Artifact for FirewallArtifact {
         let base = unrotated(&name);
         match base.rsplit_once('.') {
             Some((_, ext)) => EXTENSIONS.contains(&ext),
-            None => matches!(base, "syslog" | "messages"),
+            // `fw01/20240311`: a file a day, named by its date alone.
+            None => base.is_empty() || matches!(base, "syslog" | "messages"),
         }
     }
     fn open(&self, path: &Path, opts: &ParseOptions) -> anyhow::Result<Arc<dyn Source>> {
@@ -283,20 +286,116 @@ struct Clock {
     tz: jiff::tz::TimeZone,
     /// When the log ends, in seconds since the epoch.
     end: i64,
+    /// Offsets of the lines where a year starts, in a log without years.
+    new_years: Vec<u64>,
+}
+
+/// 29 December at 23:59:59 UTC: `with_year` allows two days more, the last
+/// second of the year.
+fn year_end(year: i16) -> Option<i64> {
+    let t = jiff::civil::date(year, 12, 29).at(23, 59, 59, 0);
+    let z = t.to_zoned(jiff::tz::TimeZone::UTC).ok()?;
+    Some(z.timestamp().as_second())
 }
 
 impl Clock {
-    fn resolve(&self, s: Stamp) -> Option<Ts> {
-        // A log over New Year: December comes before `end`.
-        let s = s.with_year(self.end);
+    /// The time of the line at offset `at`, and whether it is in the hour that
+    /// comes twice when clocks go back (the first one is then given).
+    fn resolve(&self, s: Stamp, at: u64) -> Option<(Ts, bool)> {
+        // Years started after this line.
+        let since = self.new_years.len() - self.new_years.partition_point(|o| *o <= at);
+        let latest = if s.year || since == 0 {
+            // A log over New Year: December comes before `end`.
+            self.end
+        } else {
+            let end = jiff::Timestamp::from_second(self.end).ok()?;
+            let year = end.to_zoned(jiff::tz::TimeZone::UTC).year();
+            year_end(year.checked_sub(i16::try_from(since).ok()?)?)?
+        };
+        let s = s.with_year(latest);
         let t = jiff::Timestamp::new(s.utc(), s.nanos as i32).ok()?;
         if s.offset.is_some() {
-            return Some(Ts::from_jiff(t));
+            return Some((Ts::from_jiff(t), false));
         }
         let wall = t.to_zoned(jiff::tz::TimeZone::UTC).datetime();
-        let z = self.tz.to_ambiguous_zoned(wall).compatible().ok()?;
-        Some(Ts::from_jiff(z.timestamp()))
+        let z = self.tz.to_ambiguous_zoned(wall);
+        let twice = matches!(z.offset(), jiff::tz::AmbiguousOffset::Fold { .. });
+        Some((Ts::from_jiff(z.compatible().ok()?.timestamp()), twice))
     }
+}
+
+/// The date a line gives, whoever wrote it.
+fn stamp_of(line: &[u8]) -> Option<Stamp> {
+    let l = clean(line);
+    match read_line(&l) {
+        Some(r) => r.stamp,
+        None => forhunt_netlog::text::header(&l).stamp,
+    }
+}
+
+const DAY: i64 = 86_400;
+
+/// The lines of one unit that matter to find the years: its first and last
+/// dates without a year, and both sides of any jump over a month.
+fn date_jumps(data: &Data, unit: usize) -> Vec<(u64, i64)> {
+    let lead = usize::from(unit > 0);
+    let from = (unit * UNIT_BYTES - lead) as u64;
+    let Ok(raw) = data.read(from, lead + UNIT_BYTES + MAX_LINE) else {
+        return Vec::new();
+    };
+    let end = raw.len().min(lead + UNIT_BYTES);
+    let mut out: Vec<(u64, i64)> = Vec::new();
+    let mut last: Option<(u64, i64)> = None;
+    let mut off = 0;
+    if unit > 0 {
+        match memchr::memchr(b'\n', &raw[..end]) {
+            Some(p) => off = p + 1,
+            None => return out,
+        }
+    }
+    while off < end {
+        let stop = memchr::memchr(b'\n', &raw[off..]).map_or(raw.len(), |p| off + p);
+        if let Some(s) = stamp_of(&raw[off..stop]).filter(|s| !s.year) {
+            let here = (from + off as u64, s.secs);
+            match last {
+                Some(l) if (l.1 - here.1).abs() > 30 * DAY => out.extend([l, here]),
+                Some(_) => {}
+                None => out.push(here),
+            }
+            last = Some(here);
+        }
+        off = stop + 1;
+    }
+    out.extend(last);
+    out
+}
+
+/// Where years start, from dates in file order: December, then January. A
+/// date that comes back to where it was (lines out of order at New Year, a
+/// device that started with its clock unset) starts none.
+fn new_years(dates: impl IntoIterator<Item = (u64, i64)>) -> Vec<u64> {
+    let mut out = Vec::new();
+    // The dates on both sides of each start.
+    let mut sides: Vec<(i64, i64)> = Vec::new();
+    // The last start taken back: the true one if the year does start there.
+    let mut undone: Option<(u64, (i64, i64))> = None;
+    let mut last: Option<i64> = None;
+    for (at, secs) in dates {
+        let from = last.unwrap_or(secs);
+        let back = |&(before, after): &(i64, i64)| {
+            (-2 * DAY..31 * DAY).contains(&(secs - before)) && (from - after).abs() < 31 * DAY
+        };
+        if secs - from < -183 * DAY {
+            let near = |a: i64, b: i64| (a - b).abs() < 31 * DAY;
+            let again = undone.filter(|(_, (b, a))| near(*b, from) && near(*a, secs));
+            out.push(again.map_or(at, |u| u.0));
+            sides.push((from, secs));
+        } else if secs - from > 183 * DAY && sides.last().is_some_and(back) {
+            undone = out.pop().zip(sides.pop());
+        }
+        last = Some(secs);
+    }
+    out
 }
 
 pub struct FirewallSource {
@@ -359,16 +458,7 @@ impl FirewallSource {
         // The first and last lines say what the clock must guess.
         // (any line: those of other programs get their date the same way).
         let stamps = |bytes: &[u8]| -> Vec<Stamp> {
-            bytes
-                .split(|&b| b == b'\n')
-                .filter_map(|l| {
-                    let l = clean(l);
-                    match read_line(&l) {
-                        Some(r) => r.stamp,
-                        None => forhunt_netlog::text::header(&l).stamp,
-                    }
-                })
-                .collect()
+            bytes.split(|&b| b == b'\n').filter_map(stamp_of).collect()
         };
         let mut seen = stamps(&head[..head.len().min(16 * 1024)]);
         let last = stamps(&tail[tail.len().saturating_sub(16 * 1024)..]).pop();
@@ -376,12 +466,7 @@ impl FirewallSource {
         let no_zone = seen.iter().any(|s| s.offset.is_none());
         let no_year = seen.iter().any(|s| !s.year);
         let latest = match opts.log_year {
-            // `with_year` allows two days more: the last second of the year.
-            Some(y) => jiff::civil::date(y, 12, 29)
-                .at(23, 59, 59, 0)
-                .to_zoned(jiff::tz::TimeZone::UTC)?
-                .timestamp()
-                .as_second(),
+            Some(y) => year_end(y).context("year out of range")?,
             None => modified,
         };
         let end = last.map_or(latest, |s| {
@@ -407,12 +492,41 @@ impl FirewallSource {
             ));
         }
         drop((head, tail));
+        let units = (len as usize).div_ceil(UNIT_BYTES);
+        let mut clock = Clock {
+            tz,
+            end,
+            new_years: Vec::new(),
+        };
+        if no_year {
+            let jumps: Vec<_> = (0..units)
+                .into_par_iter()
+                .map(|u| catch_unwind(AssertUnwindSafe(|| date_jumps(&data, u))))
+                .collect();
+            let dates: Vec<_> = jumps
+                .into_iter()
+                .flat_map(Result::unwrap_or_default)
+                .collect();
+            clock.new_years = new_years(dates.iter().copied());
+            // One New Year goes without saying.
+            if clock.new_years.len() > 1
+                && let Some(first) = seen.iter().find(|s| !s.year)
+                && let Some((t, _)) = clock.resolve(*first, 0)
+            {
+                warnings.push(format!(
+                    "times carry no year and the dates start over {} times: the first line is \
+                     dated {}",
+                    clock.new_years.len(),
+                    &t.iso()[..10]
+                ));
+            }
+        }
         Ok(FirewallSource {
-            units: (len as usize).div_ceil(UNIT_BYTES),
+            units,
             path,
             key,
             data,
-            clock: Clock { tz, end },
+            clock,
             openings: OnceLock::new(),
             warnings,
         })
@@ -479,7 +593,8 @@ impl FirewallSource {
         let ts = rec
             .as_ref()
             .map_or(header.stamp, |r| r.stamp)
-            .and_then(|s| self.clock.resolve(s));
+            .and_then(|s| self.clock.resolve(s, at));
+        let (ts, twice) = (ts.map(|t| t.0), ts.is_some_and(|t| t.1));
         if !sink.want_event_id(eid) || !sink.want_time(ts.unwrap_or_default()) {
             return;
         }
@@ -536,6 +651,9 @@ impl FirewallSource {
         }
         if ts.is_none() {
             add("NoTime", Val::Bool(true));
+        }
+        if twice {
+            add("AmbiguousTime", Val::Bool(true));
         }
         let (mut provider, mut computer) = ("Unknown".to_string(), header.host.to_string());
         if let Some(r) = rec {
@@ -752,6 +870,100 @@ mod tests {
         for n in ["Security.evtx", "notes.docx", "$MFT", "log"] {
             assert!(!a.maybe_name(Path::new(n)), "{n}");
         }
+    }
+
+    #[test]
+    fn years_are_counted_back_from_the_end() {
+        let log = |dates: &[&str]| -> Vec<u8> {
+            dates
+                .iter()
+                .map(|d| {
+                    format!(
+                        "{d} gw kernel: [UFW BLOCK] IN=eth0 OUT= SRC=203.0.113.5 DST=192.0.2.1 \
+                         PROTO=TCP SPT=1 DPT=22\n"
+                    )
+                })
+                .collect::<String>()
+                .into_bytes()
+        };
+        let opts = ParseOptions {
+            log_year: Some(2024),
+            ..ParseOptions::default()
+        };
+        let years = |dates: &[&str]| -> Vec<String> {
+            let got = read(&log(dates), &opts);
+            got.into_iter().map(|e| e.1[..4].to_string()).collect()
+        };
+        assert_eq!(
+            years(&[
+                "Mar  1 10:00:00",
+                "Dec 31 10:00:00",
+                "Jan  2 10:00:00",
+                "Jun  1 10:00:00",
+                "Dec 31 10:00:00",
+                "Jan  3 10:00:00",
+                "Mar  5 10:00:00",
+            ]),
+            ["2022", "2022", "2023", "2023", "2023", "2024", "2024"]
+        );
+        // Out of order at New Year.
+        assert_eq!(
+            years(&[
+                "Dec 31 23:59:58",
+                "Jan  1 00:00:00",
+                "Dec 31 23:59:59",
+                "Jan  1 00:00:01"
+            ]),
+            ["2023", "2024", "2023", "2024"]
+        );
+        // A device that starts with its clock unset.
+        assert_eq!(
+            years(&["Nov  5 10:00:00", "Jan  1 00:00:05", "Nov  5 10:05:00"]),
+            ["2024", "2024", "2024"]
+        );
+        // Over many units.
+        let days = ["Mar  1 10:00:00", "Dec 30 10:00:00", "Mar  1 10:00:00"];
+        let big: Vec<&str> = days
+            .iter()
+            .flat_map(|d| std::iter::repeat_n(*d, UNIT_BYTES / 50))
+            .collect();
+        let got = years(&big);
+        assert_eq!(
+            (got[0].as_str(), got[got.len() - 1].as_str()),
+            ("2023", "2024")
+        );
+        assert_eq!(got.iter().filter(|y| *y == "2024").count(), UNIT_BYTES / 50);
+    }
+
+    #[test]
+    fn the_hour_that_comes_twice_is_marked() {
+        let line = |t: &str| {
+            format!(
+                "2024-10-27T{t} gw kernel: [UFW BLOCK] IN=eth0 OUT= SRC=203.0.113.5 \
+                 DST=192.0.2.1 PROTO=TCP SPT=1 DPT=22\n"
+            )
+        };
+        let text =
+            line("01:59:59") + &line("02:30:00") + &line("02:30:00+01:00") + &line("03:00:00");
+        let opts = ParseOptions {
+            log_tz: Some(jiff::tz::TimeZone::get("Europe/Paris").unwrap()),
+            ..ParseOptions::default()
+        };
+        let s = FirewallSource::from_bytes("a.log".into(), text.into(), &opts).unwrap();
+        let mut got = Vec::new();
+        s.parse_unit(0, &mut |ev: &EventView<'_>| {
+            got.push((
+                ev.ts.iso()[11..16].to_string(),
+                ev.field("AmbiguousTime").is_some(),
+            ));
+        });
+        let want = [
+            ("23:59", false),
+            ("00:30", true),
+            ("01:30", false),
+            ("02:00", false),
+        ];
+        assert_eq!(got, want.map(|(t, a)| (t.to_string(), a)));
     }
 
     /// Lines cut by a unit border come out once, whole.

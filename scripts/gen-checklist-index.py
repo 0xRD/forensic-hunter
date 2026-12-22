@@ -20,10 +20,10 @@ TEMPLATE = ROOT / "skill/references/checklist-status-template.md"
 JSON = CL / "checklists.json"
 
 # Oldest forhunt release that understands every query and channel used by the
-# checklists (0.9.0: the Firewall channel). `forhunt checklist` refuses to run
+# checklists (0.9.1: equality that ignores padding, coverage of empty fields). `forhunt checklist` refuses to run
 # them when it is older, and the skill's install scripts update forhunt below
 # it. Raise it when a check starts to rely on something newer.
-MIN_FORHUNT = "0.9.0"
+MIN_FORHUNT = "0.9.1"
 INSTALLERS = [ROOT / "skill/scripts/install.sh", ROOT / "skill/scripts/install.ps1"]
 
 # Walk order: roughly the attack lifecycle, AD and remote access after the

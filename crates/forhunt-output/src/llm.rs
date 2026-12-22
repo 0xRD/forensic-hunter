@@ -100,17 +100,22 @@ pub fn write_fields(w: &Writer<'_>, ev: &EventView<'_>, out: &mut Vec<u8>) {
             .unwrap_or_else(|| w.map.short_field(name));
         // Two fields with one short name: the second keeps its full name
         // (a JSON object must not repeat a key).
-        let key = if used.iter().any(|u| u == short) {
-            name
-        } else {
-            short
-        };
+        let mut key = std::borrow::Cow::Borrowed(short);
+        let mut n = 1;
+        while used.iter().any(|u| *u == key) {
+            key = if n == 1 {
+                name.into()
+            } else {
+                format!("{name}[{n}]").into()
+            };
+            n += 1;
+        }
         if !w.opts.only.is_empty()
             && !w
                 .opts
                 .only
                 .iter()
-                .any(|o| o.eq_ignore_ascii_case(key) || o.eq_ignore_ascii_case(name))
+                .any(|o| o.eq_ignore_ascii_case(&key) || o.eq_ignore_ascii_case(name))
         {
             return;
         }
@@ -119,7 +124,7 @@ pub fn write_fields(w: &Writer<'_>, ev: &EventView<'_>, out: &mut Vec<u8>) {
         }
         first = false;
         used.push(key.to_string());
-        json::str(out, key);
+        json::str(out, &key);
         out.push(b':');
         value(out, v, max);
     };

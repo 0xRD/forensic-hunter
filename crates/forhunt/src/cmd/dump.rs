@@ -158,6 +158,9 @@ struct SplitOut {
     open: Vec<(String, BufWriter<File>)>,
     /// Files already in `dir` before this run (lowercase name -> name).
     before: HashMap<String, String>,
+    /// What must not be written to: see [`common::guard_output`].
+    evidence: Vec<String>,
+    inputs: Vec<PathBuf>,
 }
 
 /// What a split run left in its directory.
@@ -173,7 +176,13 @@ struct SplitReport {
 const MAX_OPEN: usize = 128;
 
 impl SplitOut {
-    fn new(dir: &Path, ext: &'static str, header: &'static [u8]) -> anyhow::Result<SplitOut> {
+    fn new(
+        dir: &Path,
+        ext: &'static str,
+        header: &'static [u8],
+        evidence: &[String],
+        inputs: &[&Path],
+    ) -> anyhow::Result<SplitOut> {
         std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
         let mut before = HashMap::new();
         for e in std::fs::read_dir(dir)
@@ -193,6 +202,8 @@ impl SplitOut {
             used: HashSet::new(),
             open: Vec::new(),
             before,
+            evidence: evidence.to_vec(),
+            inputs: inputs.iter().map(|p| p.to_path_buf()).collect(),
         })
     }
 
@@ -218,6 +229,11 @@ impl SplitOut {
                 if self.open.len() >= MAX_OPEN {
                     let (_, mut w) = self.open.remove(0);
                     w.flush()?;
+                }
+                if fresh {
+                    // `fw.csv` read from the folder it is written to.
+                    let inputs: Vec<&Path> = self.inputs.iter().map(PathBuf::as_path).collect();
+                    common::guard_output(&path, &self.evidence, &inputs)?;
                 }
                 let f = if fresh {
                     File::create(&path)
@@ -317,7 +333,13 @@ fn run(
     let writer = ctx.writer(format, out_args);
     let by_host = out_args.output_dir.is_some() && out_args.split == Split::Host;
     let mut split = match &out_args.output_dir {
-        Some(dir) => Some(SplitOut::new(dir, writer.extension(), writer.header())?),
+        Some(dir) => Some(SplitOut::new(
+            dir,
+            writer.extension(),
+            writer.header(),
+            paths,
+            &files,
+        )?),
         None => None,
     };
     let base = common_dir(&inputs.sources);
@@ -505,7 +527,7 @@ mod tests {
     #[test]
     fn split_host_folds_a_short_name_into_its_fqdn() {
         let d = tempfile::tempdir().unwrap();
-        let mut sp = SplitOut::new(d.path(), "csv", b"H\n").unwrap();
+        let mut sp = SplitOut::new(d.path(), "csv", b"H\n", &[], &[]).unwrap();
         sp.write("ad01.corp.local", "AD01.corp.local", b"a\n")
             .unwrap();
         sp.write("ad01", "AD01", b"b\n").unwrap();
@@ -527,7 +549,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         std::fs::write(d.path().join("old-host.csv"), b"stale").unwrap();
         std::fs::write(d.path().join("PC01.csv"), b"replaced").unwrap();
-        let mut sp = SplitOut::new(d.path(), "csv", b"H\n").unwrap();
+        let mut sp = SplitOut::new(d.path(), "csv", b"H\n", &[], &[]).unwrap();
         sp.write("pc01", "PC01", b"c\n").unwrap();
         let rep = sp.finish(false).unwrap();
         assert_eq!(rep.stale, ["old-host.csv"]);

@@ -30,7 +30,9 @@ original line (`forhunt show <id> -F raw`), and say how many lines were not unde
    `--log-tz Europe/Paris`. Use one run per device when zones differ. A wrong zone puts
    the whole timeline out of order.
 2. **Year.** Classic syslog lines have none: forhunt takes it from the file's date, which a
-   copy can change. Check the first and last times in `stats`; set `--log-year` if needed.
+   copy can change. Check the first and last times in `stats`; set `--log-year` if needed. A log over
+   several New Years is dated year by year back from its last line. `AmbiguousTime`
+   marks the hour that occurs twice when clocks go back: the event may be an hour later.
 3. **What is logged.** Logging is set rule by rule. Compare the counts of 1 and 2: no denied
    traffic at all usually means that the implicit deny is not logged. Put it in the gaps.
 4. **What was not understood.** `forhunt search E -c Firewall -e 99` lists the lines no

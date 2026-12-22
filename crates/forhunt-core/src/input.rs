@@ -33,11 +33,18 @@ pub fn expand(args: &[String], artifacts: &[Box<dyn Artifact>]) -> anyhow::Resul
     let mut missing = Vec::new();
     let mut errors = Vec::new();
     let mut compressed: Vec<PathBuf> = Vec::new();
-    let claimed = |p: &Path| {
-        artifacts.iter().any(|a| a.matches_name(p))
-            || artifacts
-                .iter()
-                .any(|a| a.maybe_name(p) && read_head(p).is_ok_and(|h| a.sniff(&h)))
+    let mut unreadable: Vec<String> = Vec::new();
+    let mut unknown: BTreeSet<PathBuf> = BTreeSet::new();
+    let claimed = |p: &Path| -> std::io::Result<bool> {
+        if artifacts.iter().any(|a| a.matches_name(p)) {
+            return Ok(true);
+        }
+        let maybe: Vec<_> = artifacts.iter().filter(|a| a.maybe_name(p)).collect();
+        if maybe.is_empty() {
+            return Ok(false);
+        }
+        let head = read_head(p)?;
+        Ok(maybe.iter().any(|a| a.sniff(&head)))
     };
     for arg in args {
         let p = Path::new(arg);
@@ -47,12 +54,16 @@ pub fn expand(args: &[String], artifacts: &[Box<dyn Artifact>]) -> anyhow::Resul
             let before = out.len();
             walk(
                 p,
-                &mut |f| {
-                    if claimed(f) {
+                &mut |f| match claimed(f) {
+                    Ok(true) => {
                         out.insert(f.to_path_buf());
-                    } else if compressed_log(f, artifacts) {
-                        compressed.push(f.to_path_buf());
                     }
+                    Ok(false) if compressed_log(f, artifacts) => compressed.push(f.to_path_buf()),
+                    Ok(false) if side_file(f) => {}
+                    Ok(false) => {
+                        unknown.insert(f.to_path_buf());
+                    }
+                    Err(e) => unreadable.push(format!("{}: cannot open ({e})", f.display())),
                 },
                 &mut errors,
             );
@@ -87,6 +98,17 @@ pub fn expand(args: &[String], artifacts: &[Box<dyn Artifact>]) -> anyhow::Resul
         errors.push(format!(
             "{} compressed log(s) not read, {} first: decompress them to include them",
             compressed.len(),
+            first.display()
+        ));
+    }
+    errors.extend(unreadable);
+    // Named one by one, or taken by another argument.
+    unknown.retain(|p| !out.contains(p));
+    if let Some(first) = unknown.first() {
+        errors.push(format!(
+            "{} file(s) in the folders are of no known type, by name and content, and were left \
+             out, {} first: name a file itself to have it read whatever its name",
+            unknown.len(),
             first.display()
         ));
     }
@@ -135,6 +157,12 @@ fn walk(dir: &Path, f: &mut dyn FnMut(&Path), errors: &mut Vec<String>) {
             }
         }
     }
+}
+
+/// Files read along with another one: the transaction logs of a hive.
+fn side_file(p: &Path) -> bool {
+    p.extension()
+        .is_some_and(|e| ["log1", "log2"].iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
 /// True for a compressed text log (`fw.log.1.gz`), which is not read.
@@ -235,6 +263,16 @@ pub fn open_all(
                         // Different content, same sampled key: key this
                         // file by its whole content so ids stay unique.
                         let key = FileKey::of_file(path)?;
+                        if let Some(twin) = seen.get(&key)
+                            && FileKey::same_content(twin, path).unwrap_or(false)
+                        {
+                            o.warnings.push(format!(
+                                "{}: same content as {} (key {key}), skipped",
+                                path.display(),
+                                twin.display()
+                            ));
+                            continue;
+                        }
                         o.warnings.push(format!(
                             "{}: sampled key {} also used by {}; using full-content key {key}",
                             path.display(),
@@ -389,6 +427,39 @@ mod tests {
         assert_eq!(e.files.len(), 4);
     }
 
+    #[test]
+    fn unusual_names_are_read_and_the_rest_is_counted() {
+        let d = tempfile::tempdir().unwrap();
+        let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/");
+        let copy = |from: &str, to: &str| {
+            std::fs::copy(format!("{fixtures}{from}"), d.path().join(to)).unwrap();
+        };
+        for n in ["Security.evtx.bak", "Sysmon.evtx_old", "evtx-export"] {
+            copy("synthetic/System.evtx", n);
+        }
+        for n in ["MFT", "$MFT_C"] {
+            copy("ntfs/WS-07/C/$MFT", n);
+        }
+        for n in ["SAM_WS07", "bob_NTUSER.DAT", "NTUSER.DAT.bak"] {
+            copy("registry/WS-07/C/Windows/System32/config/SOFTWARE", n);
+        }
+        copy(
+            "firewall/HQ/fortigate.log",
+            "fortigate.log.2024-03-11_120000",
+        );
+        copy("firewall/HQ/fortigate.log", "20240311");
+        let good = std::fs::read_dir(d.path()).unwrap().count();
+        // Mentioned, not read: nothing to recognise in them.
+        std::fs::write(d.path().join("system-notes.docx"), b"PK").unwrap();
+        std::fs::write(d.path().join("x.lnk"), b"L").unwrap();
+        std::fs::write(d.path().join("SAM.LOG1"), b"regf").unwrap();
+        let arts = crate::artifact::registry();
+        let e = expand(&[d.path().display().to_string()], &arts).unwrap();
+        assert_eq!(e.files.len(), good, "{:?}", e.files);
+        assert_eq!(e.errors.len(), 1, "{:?}", e.errors);
+        assert!(e.errors[0].starts_with("2 file(s)"), "{:?}", e.errors);
+    }
+
     #[cfg(unix)]
     #[test]
     fn walk_follows_links_and_reports_unreadable_dirs() {
@@ -411,7 +482,7 @@ mod tests {
         // Root reads anything: then nothing is unreadable.
         let readable = std::fs::read_dir(&locked).is_ok();
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(e.files.len(), 2, "{:?}", e.files);
+        assert_eq!(e.files.len(), 2 + usize::from(readable), "{:?}", e.files);
         if !readable {
             assert_eq!(e.errors.len(), 1, "{:?}", e.errors);
             assert!(e.errors[0].contains("locked"), "{:?}", e.errors);

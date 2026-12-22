@@ -260,8 +260,11 @@ pub fn run(a: IocArgs) -> anyhow::Result<()> {
             ioc::is_own(&own, it.kind, &it.value).then_some("domain of a computer in the evidence")
         });
     }
+    let mut left_out = 0;
     if a.public {
+        left_out = items.len();
         items.retain(|i| i.internal.is_none());
+        left_out -= items.len();
     }
     items.sort_by(|x, y| {
         (x.kind, x.internal.is_some())
@@ -327,6 +330,7 @@ pub fn run(a: IocArgs) -> anyhow::Result<()> {
             inputs.sources.len(),
             &filter,
             limit,
+            left_out,
             &mut buf,
         );
     }
@@ -449,6 +453,7 @@ fn write_summary(
     files: usize,
     filter: &Filter,
     limit: usize,
+    left_out: usize,
     out: &mut Vec<u8>,
 ) {
     out.extend_from_slice(b"{\"summary\":{\"cmd\":\"ioc\",\"iocs\":");
@@ -486,6 +491,10 @@ fn write_summary(
     if unlisted > 0 {
         out.extend_from_slice(b",\"unlisted\":");
         json::u64(out, unlisted);
+    }
+    if left_out > 0 {
+        out.extend_from_slice(b",\"internal_left_out\":");
+        json::u64(out, left_out as u64);
     }
     let active = filter.describe();
     if !active.is_empty() {

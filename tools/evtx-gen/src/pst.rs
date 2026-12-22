@@ -218,9 +218,14 @@ impl File {
     /// Data over several blocks, through an `XBLOCK`.
     pub fn spanned(&mut self, d: &[u8]) -> u64 {
         let parts: Vec<u64> = d.chunks(8000).map(|c| self.block(c.to_vec())).collect();
+        self.joined(&parts, d.len())
+    }
+
+    /// An `XBLOCK` over data blocks holding `len` bytes.
+    pub fn joined(&mut self, parts: &[u64], len: usize) -> u64 {
         let mut x = vec![1, 1];
         x.extend((parts.len() as u16).to_le_bytes());
-        x.extend((d.len() as u32).to_le_bytes());
+        x.extend((len as u32).to_le_bytes());
         for p in parts {
             x.extend(p.to_le_bytes());
         }

@@ -96,6 +96,21 @@ pub fn top<K: Ord + Clone>(m: impl IntoIterator<Item = (K, u64)>, n: usize) -> V
     v
 }
 
+/// Counts keyed by value, with the spellings that differ only in case (or in
+/// blanks at the ends) added up, since filters ignore both. The most frequent
+/// spelling is shown.
+pub fn fold_case(m: impl IntoIterator<Item = (String, u64)>) -> HashMap<String, u64> {
+    let mut by: HashMap<String, (u64, String, u64)> = HashMap::new();
+    for (v, n) in m {
+        let e = by.entry(v.trim().to_lowercase()).or_default();
+        e.0 += n;
+        if (n, &v) > (e.2, &e.1) {
+            (e.1, e.2) = (v, n);
+        }
+    }
+    by.into_values().map(|(n, v, _)| (v, n)).collect()
+}
+
 pub struct SummaryInput<'a> {
     pub kind: &'a str,
     pub facets: &'a Facets,
@@ -109,9 +124,21 @@ pub struct SummaryInput<'a> {
     pub limit: Option<usize>,
 }
 
+/// Facet values as `--field Name=value` counts them.
+fn folded(f: &Facets) -> HashMap<(&'static str, String), u64> {
+    let mut by: HashMap<&'static str, Vec<(String, u64)>> = HashMap::new();
+    for ((name, v), n) in &f.vals {
+        by.entry(name).or_default().push((v.clone(), *n));
+    }
+    by.into_iter()
+        .flat_map(|(name, vs)| fold_case(vs).into_iter().map(move |(v, n)| ((name, v), n)))
+        .collect()
+}
+
 /// One JSON line: `{"summary":{...}}`.
 pub fn write_summary(s: &SummaryInput<'_>, out: &mut Vec<u8>) {
     let f = s.facets;
+    let vals = folded(f);
     out.extend_from_slice(b"{\"summary\":{\"cmd\":");
     json::str(out, s.kind);
     out.extend_from_slice(b",\"matches\":");
@@ -172,7 +199,7 @@ pub fn write_summary(s: &SummaryInput<'_>, out: &mut Vec<u8>) {
         out.push(b']');
     }
     out.extend_from_slice(b"],\"top_values\":[");
-    for (i, ((field, v), n)) in top(f.vals.iter().map(|(k, v)| (k.clone(), *v)), 8)
+    for (i, ((field, v), n)) in top(vals.iter().map(|(k, v)| (k.clone(), *v)), 8)
         .into_iter()
         .enumerate()
     {
@@ -190,7 +217,7 @@ pub fn write_summary(s: &SummaryInput<'_>, out: &mut Vec<u8>) {
     out.push(b']');
     if f.n > s.shown {
         out.extend_from_slice(b",\"narrow\":[");
-        for (i, (flag, n)) in suggestions(s).into_iter().enumerate() {
+        for (i, (flag, n)) in suggestions(s, &vals).into_iter().enumerate() {
             if i > 0 {
                 out.push(b',');
             }
@@ -227,7 +254,10 @@ fn quote(v: &str) -> String {
     }
 }
 
-fn suggestions(s: &SummaryInput<'_>) -> Vec<(String, u64)> {
+fn suggestions(
+    s: &SummaryInput<'_>,
+    vals: &HashMap<(&'static str, String), u64>,
+) -> Vec<(String, u64)> {
     let f = s.facets;
     let mut out = Vec::new();
     // Repeated --event-id / --channel / --computer values are ORed: adding
@@ -281,7 +311,7 @@ fn suggestions(s: &SummaryInput<'_>) -> Vec<(String, u64)> {
         let b = Ts((start + len) * 10_000_000 - 1);
         out.push((format!("--since {} --until {}", a.iso(), b.iso()), n));
     }
-    let vals = top(f.vals.iter().map(|(k, v)| (k.clone(), *v)), 3);
+    let vals = top(vals.iter().map(|(k, v)| (k.clone(), *v)), 3);
     for ((field, v), n) in vals {
         let noisy = v.ends_with('$')
             || v.eq_ignore_ascii_case("SYSTEM")

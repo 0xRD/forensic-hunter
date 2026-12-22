@@ -15,7 +15,7 @@ to run something, skip something or conclude something, is itself a finding.
 |---|---|
 | Who sent the lure | `From` on id 1 in Inbox, then `Headers` for the path it took |
 | What it pointed to | `Urls` (link targets and addresses in the text) |
-| What it carried | id 2: `FileName`, `Size`, `Sha256` |
+| What it carried | id 2: `FileName`, `Size`, `Sha256` (none if `Incomplete`: the file is damaged there) |
 | What the host sent on | `Folder~Sent`: `Sent`, `To`, `Cc`, `Bcc`, `RecipientCount` |
 | What a thief gets | `Body` of everything, drafts first (`Unsent`), contacts (id 3) |
 

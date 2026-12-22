@@ -165,6 +165,7 @@ checks:
     selection_flag:
       CommandLine|contains:
       - ' -e '
+      - ' -ec '
       - ' -en '
       - ' -enc '
       - ' -enco '
@@ -173,7 +174,7 @@ checks:
   forhunt:
   - forhunt search <paths> --channel Microsoft-Windows-Sysmon/Operational --event-id 1 --field CommandLine~-enc
     --format llm
-  - forhunt search <paths> --channel Microsoft-Windows-Sysmon/Operational --event-id 1 --regex CommandLine='(?i)\s-e(nc|nco|ncodedcommand)?\s+[A-Za-z0-9+/=]{20,}'
+  - forhunt search <paths> --channel Microsoft-Windows-Sysmon/Operational --event-id 1 --regex CommandLine='\s[-/]e(c|n[a-z]*)?\s+.?[A-Za-z0-9+/=]{20,}'
     --format llm
   pivots:
   - Base64-decode the argument (UTF-16LE) and read it; then search 4104 for the decoded content
@@ -224,6 +225,8 @@ checks:
   forhunt:
   - forhunt search <paths> --channel Security --event-id 4688 --field NewProcessName~powershell --field
     CommandLine~-enc --format llm
+  - forhunt search <paths> --channel Security --event-id 4688 --regex 'CommandLine=\s[-/]e(c|n[a-z]*)?\s+.?[A-Za-z0-9+/=]{20,}'
+    --format llm
   pivots:
   - Decode and read the payload
   - ParentProcessName and SubjectUserName/SubjectLogonId

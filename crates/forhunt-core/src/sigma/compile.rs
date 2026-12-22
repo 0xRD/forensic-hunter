@@ -155,6 +155,8 @@ impl Net {
 
     pub(crate) fn contains(&self, s: &str) -> bool {
         let s = s.trim().trim_start_matches('[').trim_end_matches(']');
+        // `fe80::1%12`: the zone is the interface, not the address.
+        let s = s.split_once('%').map_or(s, |x| x.0);
         let ip = match s.parse::<IpAddr>() {
             Ok(ip) => ip,
             Err(_) => return false,
@@ -298,6 +300,8 @@ pub(crate) enum Sel {
     And(Vec<FieldTest>),
     /// A list of maps / keywords: one of them holds.
     Or(Vec<Sel>),
+    /// Every one of them holds (a map with `'|all'` keywords).
+    All(Vec<Sel>),
     /// Keywords: one of the matchers matches a value of any payload field.
     Keywords(Vec<M>),
 }
@@ -406,6 +410,11 @@ pub(crate) fn sel_scope(s: &Sel) -> Scope {
             .map(sel_scope)
             .reduce(|a, b| a.or(&b))
             .unwrap_or_else(Scope::empty),
+        Sel::All(xs) => xs
+            .iter()
+            .map(sel_scope)
+            .reduce(|a, b| a.and(&b))
+            .unwrap_or_default(),
         Sel::Keywords(_) => Scope::default(),
     }
 }
@@ -672,7 +681,12 @@ impl Ctx<'_> {
 pub(crate) fn field_test(key: &str, val: &Node, cx: &Ctx<'_>) -> Result<Vec<FieldTest>, String> {
     let mut parts = key.split('|');
     let name = parts.next().unwrap_or_default().trim();
-    let mut kind = Kind::Eq;
+    // Keywords (no field name) are searched anywhere in a value.
+    let mut kind = if name.is_empty() {
+        Kind::Contains
+    } else {
+        Kind::Eq
+    };
     let (mut all, mut cased, mut re, mut cidr, mut b64, mut b64off) =
         (false, false, false, false, false, false);
     let (mut wdash, mut expand, mut fieldref, mut exists) = (false, false, false, false);
@@ -805,6 +819,11 @@ pub(crate) fn field_test(key: &str, val: &Node, cx: &Ctx<'_>) -> Result<Vec<Fiel
                 }
                 _ => ms.push(str_matcher(t, kind, cased, false)?),
             }
+            // Rules write GUIDs as Windows shows them, `{...}`; events hold
+            // them bare.
+            if let Some(bare) = bare_guid(t) {
+                ms.push(str_matcher(bare, kind, cased, false)?);
+            }
         }
     }
     // `base64offset` gives 3 variants per value: `all` means "every value",
@@ -826,6 +845,18 @@ pub(crate) fn field_test(key: &str, val: &Node, cx: &Ctx<'_>) -> Result<Vec<Fiel
     }
     let ms = if all { ms } else { fold(ms)? };
     Ok(vec![FieldTest { field, ms, all }])
+}
+
+/// `{0ACE...}`, or the start or end of one, without its braces.
+fn bare_guid(v: &str) -> Option<&str> {
+    let b = v.strip_prefix('{').unwrap_or(v);
+    let b = b.strip_suffix('}').unwrap_or(b);
+    (b.len() < v.len()
+        && b.len() >= 9
+        && b.contains('-')
+        && b.bytes()
+            .all(|c| c.is_ascii_hexdigit() || matches!(c, b'-' | b'*' | b'?')))
+    .then_some(b)
 }
 
 /// Rewrites PCRE / Python regex syntax the Rust engine reads differently:
@@ -927,10 +958,28 @@ pub(crate) fn selection(n: &Node, cx: &Ctx<'_>) -> Result<Sel, String> {
     match n {
         Node::Map(m) => {
             let mut tests = Vec::with_capacity(m.len());
+            let mut words = Vec::new();
             for (k, v) in m {
-                tests.extend(field_test(k, v, cx)?);
+                let ts = field_test(k, v, cx)?;
+                if !k.trim_start().starts_with('|') {
+                    tests.extend(ts);
+                    continue;
+                }
+                for t in ts {
+                    if t.all {
+                        words.extend(t.ms.into_iter().map(|m| Sel::Keywords(vec![m])));
+                    } else {
+                        words.push(Sel::Keywords(t.ms));
+                    }
+                }
             }
-            Ok(Sel::And(tests))
+            if words.is_empty() {
+                return Ok(Sel::And(tests));
+            }
+            if !tests.is_empty() {
+                words.push(Sel::And(tests));
+            }
+            Ok(Sel::All(words))
         }
         Node::Seq(items) => {
             let mut alts = Vec::new();
@@ -1194,7 +1243,7 @@ pub(crate) fn tested_fields(s: &Sel, out: &mut Vec<String>) {
                 }
             }
         }
-        Sel::Or(xs) => xs.iter().for_each(|x| tested_fields(x, out)),
+        Sel::Or(xs) | Sel::All(xs) => xs.iter().for_each(|x| tested_fields(x, out)),
         Sel::Keywords(_) => {}
     }
 }
@@ -1218,7 +1267,7 @@ pub(crate) fn intern(s: &mut Sel, names: &mut HashMap<Box<str>, u32>) {
                 }
             }
         }
-        Sel::Or(xs) => xs.iter_mut().for_each(|x| intern(x, names)),
+        Sel::Or(xs) | Sel::All(xs) => xs.iter_mut().for_each(|x| intern(x, names)),
         Sel::Keywords(_) => {}
     }
 }
@@ -1284,6 +1333,7 @@ pub(crate) fn sel_req(s: &Sel) -> Option<Req> {
             }
             (!out.is_empty()).then_some(out)
         }
+        Sel::All(xs) => xs.iter().map(sel_req).fold(None, best),
         Sel::Keywords(_) => None,
     }
 }

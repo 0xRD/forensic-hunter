@@ -651,18 +651,22 @@ impl PlanCache {
 
 /// Scans all records of a chunk. Returns `None` if any record is outside
 /// the fast path (the caller then uses the JSON path for the whole chunk).
-fn scan(chunk: &[u8], cache: &mut PlanCache) -> R<Vec<Rec>> {
+fn scan(chunk: &[u8], layout: &super::Layout, cache: &mut PlanCache) -> R<Vec<Rec>> {
     let free = u32::from_le_bytes(chunk.get(48..52)?.try_into().ok()?) as usize;
-    let end = free.min(chunk.len());
+    let end = layout.end(free).min(chunk.len());
     let mut off = CHUNK_HEADER;
     let mut out = Vec::new();
     // Templates per chunk are few: a linear scan beats hashing per record.
     let mut local: Vec<(u32, Rc<Plan>)> = Vec::new();
     let mut local_payload: Vec<(u32, Rc<PayloadPlan>)> = Vec::new();
     while off + 24 <= end {
+        if let Some(next) = layout.skip(off) {
+            off = next;
+            continue;
+        }
         let mut c = Cur { b: chunk, i: off };
         if c.u32()? != 0x0000_2a2a {
-            break;
+            return None;
         }
         let size = c.u32()? as usize;
         let rid = c.u64()?;
@@ -906,6 +910,7 @@ fn filetime_sub(time: &Option<Src>, values: &[(u8, usize, usize)], chunk: &[u8])
 /// path. `want_time` gets the record header time before decoding.
 pub(crate) fn decode_chunk(
     chunk: &[u8],
+    layout: &super::Layout,
     key: FileKey,
     cache: &mut PlanCache,
     sink: &mut dyn crate::artifact::Sink,
@@ -914,7 +919,7 @@ pub(crate) fn decode_chunk(
     if !chunk.starts_with(b"ElfChnk\0") {
         return false;
     }
-    let Some(recs) = scan(chunk, cache) else {
+    let Some(recs) = scan(chunk, layout, cache) else {
         return false;
     };
     let mut text: Vec<u8> = Vec::with_capacity(4096);

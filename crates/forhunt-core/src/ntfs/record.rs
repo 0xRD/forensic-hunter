@@ -9,8 +9,8 @@ use crate::time::Ts;
 
 /// FILETIME ticks between 1601-01-01 and 1970-01-01.
 const EPOCH_TICKS: i64 = 116_444_736_000_000_000;
-/// FILETIME values above this (year 2500) are garbage.
-const MAX_FILETIME: u64 = 0x0350_0000_0000_0000;
+/// FILETIME values above this (year 9999) are garbage.
+const MAX_FILETIME: u64 = 2_650_467_743_999_999_999;
 
 pub(crate) const FLAG_IN_USE: u16 = 0x0001;
 pub(crate) const FLAG_DIRECTORY: u16 = 0x0002;
@@ -59,7 +59,10 @@ pub(crate) struct StdInfo {
     pub usn: Option<u64>,
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct FileName<'a> {
+    /// Preference among the names of a file, see [`namespace_rank`].
+    pub rank: u8,
     pub parent: u64,
     pub times: Times,
     /// UTF-16LE.
@@ -73,15 +76,32 @@ pub(crate) struct FileRecord<'a> {
     /// Non-zero for extension records (attributes of another entry).
     pub base: u64,
     pub si: Option<StdInfo>,
+    /// The name shown: the first of the best namespace.
     pub name: Option<FileName<'a>>,
+    /// Other hard links, without 8.3 aliases.
+    pub links: Vec<FileName<'a>>,
     /// Size of the unnamed $DATA stream.
     pub size: Option<u64>,
     /// Names (UTF-16LE) of named $DATA streams.
     pub ads: Vec<&'a [u8]>,
     /// Resident content of the `Zone.Identifier` stream.
     pub zone: Option<&'a [u8]>,
+    /// The attributes after a damaged one could not be read.
+    pub damaged: Option<&'static str>,
 }
 
+impl<'a> FileRecord<'a> {
+    pub(crate) fn add_name(&mut self, n: FileName<'a>) {
+        let other = match &self.name {
+            Some(best) if n.rank <= best.rank => Some(n),
+            _ => self.name.replace(n),
+        };
+        self.links.extend(other.filter(|o| o.rank > DOS));
+    }
+}
+
+// One at a time, on the stack: boxing would cost an allocation per record.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum Parsed<'a> {
     /// Never-used slot (zeros).
     Empty,
@@ -121,9 +141,10 @@ fn namespace_rank(ns: u8) -> u8 {
     match ns {
         1 | 3 => 3,
         0 => 2,
-        _ => 1,
+        _ => DOS,
     }
 }
+const DOS: u8 = 1;
 
 /// Parses a record whose fixups were applied (see [`fixup`]).
 pub(crate) fn parse(rec: &[u8]) -> Parsed<'_> {
@@ -154,8 +175,9 @@ pub(crate) fn parse(rec: &[u8]) -> Parsed<'_> {
         size: None,
         ads: Vec::new(),
         zone: None,
+        links: Vec::new(),
+        damaged: None,
     };
-    let mut best_rank = 0u8;
     let mut off = first as usize;
     while off + 16 <= end {
         let Some(ty) = u32_at(rec, off) else { break };
@@ -166,7 +188,13 @@ pub(crate) fn parse(rec: &[u8]) -> Parsed<'_> {
             break;
         };
         if len < 16 || off + len > end {
-            return Parsed::Bad("bad attribute length");
+            // What was read before is still good.
+            const E: &str = "bad attribute length";
+            if r.si.is_none() && r.name.is_none() {
+                return Parsed::Bad(E);
+            }
+            r.damaged = Some(E);
+            break;
         }
         let a = &rec[off..off + len];
         off += len;
@@ -218,16 +246,15 @@ pub(crate) fn parse(rec: &[u8]) -> Parsed<'_> {
                 let Some(fname) = c.get(66..66 + n as usize * 2) else {
                     continue;
                 };
-                let rank = namespace_rank(ns);
-                if rank > best_rank {
-                    best_rank = rank;
-                    r.name = Some(FileName {
-                        parent,
-                        times: [t0, t1, t2, t3],
-                        name: fname,
-                    });
-                }
+                r.add_name(FileName {
+                    rank: namespace_rank(ns),
+                    parent,
+                    times: [t0, t1, t2, t3],
+                    name: fname,
+                });
             }
+            // Only the first extent of a stream holds its size.
+            0x80 if nonresident && u64_at(a, 0x10) != Some(0) => {}
             0x80 => {
                 if name.is_empty() {
                     r.size = if nonresident {

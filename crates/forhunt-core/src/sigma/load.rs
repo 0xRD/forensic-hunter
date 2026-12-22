@@ -836,21 +836,24 @@ fn finalize(rules: Vec<Rule>, opts: &LoadOptions, report: &mut LoadReport) -> Ve
     // A rule whose converted copy runs too (hayabusa-rules keeps the
     // SigmaHQ id in `related: derived`): the copy runs, not both. Only a
     // copy that is kept counts (`--rule-id <sigma id>`, a copy whose level
-    // was tuned down), and a `| count()` rule's base goes with it.
+    // was tuned down), and a `| count()` rule's base goes with it. SigmaHQ
+    // also writes `derived` on a new rule inspired by another: both detect
+    // different things, so both run. A converted copy has a `ruletype`.
     let derived: HashSet<String> = rules
         .iter()
         .enumerate()
-        .filter(|&(i, _)| keep[i])
+        .filter(|&(i, r)| keep[i] && !r.ruletype.is_empty())
         .flat_map(|(_, r)| r.derived_from.iter().cloned())
         .collect();
     let superseded: Vec<bool> = rules
         .iter()
         .map(|r| {
             let id = r.id.to_ascii_lowercase();
-            derived.contains(&id)
-                || id
-                    .strip_suffix(":base")
-                    .is_some_and(|b| derived.contains(b))
+            r.ruletype.is_empty()
+                && (derived.contains(&id)
+                    || id
+                        .strip_suffix(":base")
+                        .is_some_and(|b| derived.contains(b)))
         })
         .collect();
     for i in 0..rules.len() {

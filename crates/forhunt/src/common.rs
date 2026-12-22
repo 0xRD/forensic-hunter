@@ -121,6 +121,7 @@ impl Ctx {
             sources: o.sources,
             failed: o.failed,
             bytes: o.bytes,
+            warnings: o.warnings,
         })
     }
 
@@ -152,6 +153,15 @@ impl Ctx {
             .iter()
             .map(|s| RegexCond::parse(s))
             .collect::<anyhow::Result<_>>()?;
+        // `--computer "$HOST"` with `HOST` unset must not search every host.
+        for (flag, list) in [("channel", &f.channel), ("computer", &f.computer)] {
+            if list
+                .iter()
+                .any(|v| v.split(',').all(|p| p.trim().is_empty()))
+            {
+                return Err(fail(exit::USAGE, format!("--{flag} is empty")));
+            }
+        }
         // A short name matches nothing, and `!~` is then true on every event.
         let names = fields
             .iter()
@@ -197,6 +207,8 @@ pub struct Inputs {
     pub sources: Vec<Arc<dyn Source>>,
     pub failed: usize,
     pub bytes: u64,
+    /// What went wrong while opening, already sent to stderr (unless `-q`).
+    pub warnings: Vec<String>,
 }
 
 /// Totals over a run, updated from the consumer thread.
@@ -209,9 +221,13 @@ pub struct Totals {
     pub fast_units: u64,
     pub units: u64,
     pub errors: Vec<String>,
+    /// Messages left out of `errors`.
+    pub more_errors: u64,
 }
 
 impl Totals {
+    const MAX_ERRORS: usize = 20;
+
     pub fn add(&mut self, path: &Path, rep: &UnitReport) {
         self.records += rep.records;
         self.bad_records += rep.bad_records;
@@ -223,8 +239,10 @@ impl Totals {
             self.fast_units += 1;
         }
         for e in &rep.errors {
-            if self.errors.len() < 20 {
+            if self.errors.len() < Self::MAX_ERRORS {
                 self.errors.push(format!("{}: {e}", path.display()));
+            } else {
+                self.more_errors += 1;
             }
         }
     }
@@ -245,6 +263,9 @@ impl Totals {
             let mut e = io::stderr().lock();
             for msg in &self.errors {
                 let _ = writeln!(e, "forhunt: corrupt: {msg}");
+            }
+            if self.more_errors > 0 {
+                let _ = writeln!(e, "forhunt: corrupt: {} more not shown", self.more_errors);
             }
             let secs = started.elapsed().as_secs_f64().max(1e-9);
             let mb = inputs.bytes as f64 / (1024.0 * 1024.0);
@@ -336,7 +357,8 @@ fn same_file(_: &Path, _: &Path) -> bool {
 /// The evidence is every file or directory named in `evidence` (a directory
 /// counts with everything under it) and every file in `files` (the inputs
 /// that were actually opened, which also covers globs and links met during
-/// a walk). Paths are compared after resolving symlinks, and an output that
+/// a walk). An existing file that is itself an artifact is refused wherever it
+/// is: the log next to the one that was named, the `.LOG1` of a hive. Paths are compared after resolving symlinks, and an output that
 /// is a hard link to an input is refused too. `-` (stdout) is always fine.
 pub fn guard_output(output: &Path, evidence: &[String], files: &[&Path]) -> anyhow::Result<()> {
     if output.as_os_str() == "-" {
@@ -360,6 +382,15 @@ pub fn guard_output(output: &Path, evidence: &[String], files: &[&Path]) -> anyh
                 .find(|f| same_file(output, f))
                 .map(|f| f.to_path_buf())
         });
+    if hit.is_none() && is_evidence(output) {
+        return Err(fail(
+            exit::USAGE,
+            format!(
+                "refusing to overwrite {}: it is a log or another artifact; choose another output",
+                output.display()
+            ),
+        ));
+    }
     match hit {
         Some(r) => Err(fail(
             exit::USAGE,
@@ -371,6 +402,25 @@ pub fn guard_output(output: &Path, evidence: &[String], files: &[&Path]) -> anyh
         )),
         None => Ok(()),
     }
+}
+
+/// An existing file that forhunt could read, or the transaction log of a hive.
+fn is_evidence(p: &Path) -> bool {
+    use std::io::Read;
+    // Not a pipe or a terminal, which would block.
+    if !std::fs::metadata(p).is_ok_and(|m| m.is_file()) {
+        return false;
+    }
+    let mut head = Vec::new();
+    let read = std::fs::File::open(p).and_then(|f| f.take(8192).read_to_end(&mut head));
+    if read.is_err() || head.starts_with(b"regf") {
+        return true;
+    }
+    // An earlier output of forhunt may quote firewall lines.
+    let own = head.starts_with(b"{") || head.starts_with(b"RecordNumber,");
+    artifact::registry()
+        .iter()
+        .any(|a| a.sniff(&head) && !(own && a.name() == "firewall"))
 }
 
 /// Opens the output: a file or stdout, with a large buffer.
@@ -583,6 +633,17 @@ mod guard_tests {
         assert!(!refused(&d.path().join("out.jsonl")));
         assert!(!refused(&d.path().join("ev2/out.jsonl")));
         assert!(!refused(std::path::Path::new("-")));
+        // Not named, but evidence all the same.
+        let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/");
+        for n in ["synthetic/System.evtx", "firewall/HQ/fortigate.log"] {
+            let copy = d.path().join("copy");
+            std::fs::copy(format!("{fixtures}{n}"), &copy).unwrap();
+            assert!(refused(&copy), "{n}");
+        }
+        std::fs::write(d.path().join("SOFTWARE.LOG1"), b"regf....").unwrap();
+        assert!(refused(&d.path().join("SOFTWARE.LOG1")));
+        std::fs::write(d.path().join("out.jsonl"), b"{\"id\":1}").unwrap();
+        assert!(!refused(&d.path().join("out.jsonl")));
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(&ev, d.path().join("link")).unwrap();

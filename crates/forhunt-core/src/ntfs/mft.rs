@@ -50,6 +50,10 @@ impl Artifact for MftArtifact {
             n == "$mft" || n == "%24mft" || n.ends_with(".mft")
         })
     }
+    fn maybe_name(&self, path: &Path) -> bool {
+        // `$MFTMirr` repeats the first records.
+        crate::artifact::name_has(path, &["mft"]) && !crate::artifact::name_has(path, &["mirr"])
+    }
     fn open(&self, path: &Path, opts: &ParseOptions) -> anyhow::Result<Arc<dyn Source>> {
         Ok(Arc::new(MftSource::open(path, opts)?))
     }
@@ -114,6 +118,12 @@ impl MftSource {
             .key
             .unwrap_or_else(|| FileKey::from_samples(len, &hb, tb.as_deref()));
         let dirs = paths::cached(&path, &data, rec_size);
+        if dirs.unread > 0 {
+            warnings.push(format!(
+                "{} unreadable part(s): names of folders in them are missing from paths",
+                dirs.unread
+            ));
+        }
         let host = crate::registry::computer_for(&path).unwrap_or_default();
         Ok(MftSource {
             units: (len as usize / rec_size).div_ceil(UNIT_BYTES / rec_size),
@@ -162,10 +172,16 @@ impl MftSource {
                         rep.bad_records += 1;
                         rep.note(|| format!("entry {entry}: {e}"));
                     }
-                    Parsed::Ok(r) if r.base == 0 => {
+                    Parsed::Ok(mut r) if r.base == 0 => {
+                        if let Some(e) = r.damaged {
+                            rep.bad_records += 1;
+                            rep.note(|| format!("entry {entry}: {e}"));
+                        }
+                        self.dirs.complete(entry, &mut r);
                         emit(self.key, &self.dirs, &self.host, entry, &r, txt, sink);
                     }
-                    Parsed::Ok(_) => {} // extension record: attributes of its base entry
+                    // Extension record: given with its base entry.
+                    Parsed::Ok(_) => {}
                 }
             }
         });
@@ -259,6 +275,19 @@ fn emit(
         }
         None => (None, None, None),
     };
+    let links = (!r.links.is_empty()).then(|| {
+        put(txt, |b| {
+            for (i, l) in r.links.iter().enumerate() {
+                if i > 0 {
+                    b.push(b'|');
+                }
+                let (pe, ps) = record::split_ref(l.parent);
+                dirs.push_parent(b, pe, ps);
+                b.push(b'\\');
+                record::push_utf16(b, l.name);
+            }
+        })
+    });
     let ts_text = |txt: &mut Vec<u8>, t: Option<&Times>| -> [Option<(usize, usize)>; 4] {
         let mut o = [None; 4];
         if let Some(t) = t {
@@ -323,6 +352,9 @@ fn emit(
     if let Some(p) = name {
         push("FileName", s(p));
     }
+    if let Some(p) = links {
+        push("OtherPaths", s(p));
+    }
     if let Some(v) = size {
         push("FileSize", n(v));
     }
@@ -337,6 +369,9 @@ fn emit(
     }
     if is_dir {
         push("IsDirectory", Val::Bool(true));
+    }
+    if r.damaged.is_some() {
+        push("Damaged", Val::Bool(true));
     }
     if let Some(v) = attrs {
         push("SiFlags", s(v));
@@ -477,5 +512,173 @@ impl MftSource {
     /// Number of directories resolved in the path table (diagnostics).
     pub fn directories(&self) -> usize {
         self.dirs.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const T: u64 = 0x01DA_0000_0000_0000;
+
+    fn at(entry: u64, seq: u64) -> u64 {
+        entry | seq << 48
+    }
+
+    fn attr(ty: u32, name: &str, content: &[u8]) -> Vec<u8> {
+        let name: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let start = (24 + name.len()).next_multiple_of(8);
+        let len = (start + content.len()).next_multiple_of(8);
+        let mut a = vec![0u8; len];
+        a[..4].copy_from_slice(&ty.to_le_bytes());
+        a[4..8].copy_from_slice(&(len as u32).to_le_bytes());
+        a[9] = (name.len() / 2) as u8;
+        a[10] = 24;
+        a[16..20].copy_from_slice(&(content.len() as u32).to_le_bytes());
+        a[20] = start as u8;
+        a[24..24 + name.len()].copy_from_slice(&name);
+        a[start..start + content.len()].copy_from_slice(content);
+        a
+    }
+
+    /// Non-resident $DATA from cluster `vcn` on.
+    fn extent(vcn: u64, size: u64) -> Vec<u8> {
+        let mut a = attr(0x80, "", &[0; 48]);
+        a[8] = 1;
+        a[0x10..0x18].copy_from_slice(&vcn.to_le_bytes());
+        a[0x30..0x38].copy_from_slice(&size.to_le_bytes());
+        a
+    }
+
+    fn si(created: u64) -> Vec<u8> {
+        let mut c = [created, T, T, T].map(u64::to_le_bytes).concat();
+        c.resize(72, 0);
+        attr(0x10, "", &c)
+    }
+
+    fn name(parent: u64, ns: u8, name: &str) -> Vec<u8> {
+        let mut c = [parent, T, T, T, T].map(u64::to_le_bytes).concat();
+        c.resize(64, 0);
+        c.extend([name.len() as u8, ns]);
+        c.extend(name.encode_utf16().flat_map(u16::to_le_bytes));
+        attr(0x30, "", &c)
+    }
+
+    fn table(records: &[(usize, u16, u64, Vec<Vec<u8>>)]) -> Vec<u8> {
+        let mut out = vec![0u8; 1024 * 64];
+        let base = [
+            (0, FLAG_IN_USE, 0, vec![si(T), name(at(5, 1), 3, "$MFT")]),
+            (5, 3, 0, vec![si(T), name(at(5, 1), 3, ".")]),
+        ];
+        for (entry, flags, base, attrs) in base.iter().chain(records) {
+            let r = &mut out[entry * 1024..][..1024];
+            r[..4].copy_from_slice(b"FILE");
+            r[4] = 0x30;
+            r[6] = 3;
+            r[0x10] = 1;
+            r[0x14] = 0x38;
+            r[0x16..0x18].copy_from_slice(&flags.to_le_bytes());
+            r[0x20..0x28].copy_from_slice(&base.to_le_bytes());
+            let mut body = attrs.concat();
+            body.extend([0xFF; 4]);
+            body.extend([0; 4]);
+            r[0x18..0x1C].copy_from_slice(&(0x38 + body.len() as u32).to_le_bytes());
+            r[0x38..0x38 + body.len()].copy_from_slice(&body);
+            for s in 0..2 {
+                let end = (s + 1) * 512 - 2;
+                r.copy_within(end..end + 2, 0x32 + s * 2);
+                r[end..end + 2].fill(0);
+            }
+        }
+        out
+    }
+
+    /// `field` of the first event of `entry`, and the damaged record count.
+    fn field(d: &[u8], entry: u64, name: &str) -> (Option<String>, u64) {
+        let s = MftSource::from_bytes(
+            // Tables are cached by name and length.
+            format!("test-{:p}-{}", d, blake3::hash(d)).into(),
+            d.to_vec(),
+            &ParseOptions::default(),
+        )
+        .unwrap();
+        let mut out = None;
+        let rep = s.parse_unit(0, &mut |e: &EventView<'_>| {
+            if e.id.record / 8 == entry && out.is_none() {
+                out = Some(e.field(name).map(|v| v.as_str().to_string()));
+            }
+        });
+        (out.flatten(), rep.bad_records)
+    }
+
+    #[test]
+    fn attributes_in_extension_records_belong_to_the_file() {
+        let root = at(5, 1);
+        let d = table(&[
+            (40, 3, 0, vec![si(T), name(root, 2, "BIGDIR~1")]),
+            (41, 1, at(40, 1), vec![name(root, 1, "Big directory")]),
+            (42, 1, 0, vec![si(T), name(at(40, 1), 3, "a.txt")]),
+            (43, 1, 0, vec![si(T)]),
+            (
+                44,
+                1,
+                at(43, 1),
+                vec![
+                    name(root, 3, "dump.bin"),
+                    extent(0, 5000),
+                    attr(0x80, "evil.exe", b"MZ"),
+                ],
+            ),
+            (45, 1, at(43, 1), vec![extent(9, 77)]),
+            // Left by an earlier use of entry 42.
+            (
+                46,
+                1,
+                at(42, 9),
+                vec![name(root, 3, "old.txt"), extent(0, 1)],
+            ),
+        ]);
+        let get = |e, n| field(&d, e, n).0.unwrap_or_default();
+        assert_eq!(get(40, "Path"), ".\\Big directory");
+        assert_eq!(get(42, "Path"), ".\\Big directory\\a.txt");
+        assert_eq!(get(42, "OtherPaths") + &get(42, "FileSize"), "");
+        assert_eq!(get(43, "Path"), ".\\dump.bin");
+        assert_eq!(get(43, "FileSize"), "5000");
+        assert_eq!(get(43, "AdsNames"), "evil.exe");
+    }
+
+    #[test]
+    fn every_hard_link_is_given() {
+        let root = at(5, 1);
+        let d = table(&[
+            (40, 3, 0, vec![si(T), name(root, 3, "Temp")]),
+            (
+                41,
+                1,
+                0,
+                vec![
+                    si(T),
+                    name(root, 2, "CMDLON~1.EXE"),
+                    name(root, 1, "cmdlong.exe"),
+                    name(at(40, 1), 3, "evil.exe"),
+                ],
+            ),
+        ]);
+        assert_eq!(field(&d, 41, "Path").0.unwrap(), ".\\cmdlong.exe");
+        let other = field(&d, 41, "OtherPaths").0.unwrap();
+        assert_eq!(other, ".\\Temp\\evil.exe");
+    }
+
+    #[test]
+    fn a_damaged_attribute_keeps_the_ones_before() {
+        let mut bad = attr(0x80, "", b"x");
+        bad[4..8].copy_from_slice(&0xFFFFu32.to_le_bytes());
+        // Year 2400: a stamp no tool should hide.
+        let far = 252_139_392_000_000_000;
+        let d = table(&[(40, 1, 0, vec![si(far), name(at(5, 1), 3, "a.txt"), bad])]);
+        assert_eq!(field(&d, 40, "Path"), (Some(".\\a.txt".into()), 1));
+        assert_eq!(field(&d, 40, "Damaged").0.unwrap(), "true");
+        let created = field(&d, 40, "Created0x10").0.unwrap();
+        assert!(created.starts_with("2400-"), "{created}");
     }
 }

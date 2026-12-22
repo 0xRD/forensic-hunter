@@ -48,15 +48,41 @@ pub fn write(w: &Writer<'_>, ev: &EventView<'_>, source: &str, out: &mut Vec<u8>
         json::str(out, source);
     }
     out.extend_from_slice(b",\"data\":{");
+    let mut seen = 0u64;
     for (i, f) in ev.fields.iter().enumerate() {
         if i > 0 {
             out.push(b',');
         }
-        json::str(out, &f.name);
+        // JSON readers keep one value of a repeated key: `Name`, `Name[2]`.
+        let bit = 1u64 << (name_hash(&f.name) & 63);
+        let twins = if seen & bit != 0 {
+            ev.fields[..i].iter().filter(|o| o.name == f.name).count()
+        } else {
+            0
+        };
+        seen |= bit;
+        if twins > 0 {
+            json::str(out, &format!("{}[{}]", f.name, twins + 1));
+        } else {
+            json::str(out, &f.name);
+        }
         out.push(b':');
         value(out, &f.value);
     }
     out.extend_from_slice(b"}}\n");
+}
+
+/// Cheap hash that tells most of the names of one event apart.
+fn name_hash(s: &str) -> u32 {
+    let b = s.as_bytes();
+    match b {
+        [] => 0,
+        [first, .., last] => {
+            let mid = b[b.len() / 2] as u32;
+            (b.len() as u32 + *first as u32 * 7 + mid * 13).wrapping_add(*last as u32 * 31)
+        }
+        [one] => *one as u32,
+    }
 }
 
 pub(crate) fn value(out: &mut Vec<u8>, v: &Val<'_>) {
@@ -66,5 +92,35 @@ pub(crate) fn value(out: &mut Vec<u8>, v: &Val<'_>) {
         Val::Bool(true) => out.extend_from_slice(b"true"),
         Val::Bool(false) => out.extend_from_slice(b"false"),
         Val::Null => out.extend_from_slice(b"null"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use forhunt_core::EventView;
+    use forhunt_core::event::Field;
+
+    #[test]
+    fn a_repeated_field_name_keeps_every_value() {
+        let ev = EventView {
+            fields: ["Path", "User", "Path", "Path"]
+                .iter()
+                .zip(["a", "b", "c", "d"])
+                .map(|(n, v)| Field {
+                    name: (*n).into(),
+                    value: forhunt_core::event::Val::Str(v.into()),
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let map = forhunt_core::normalize::FieldMap::default_map();
+        let w = crate::Writer::new(crate::Format::Jsonl, Default::default(), map);
+        let mut out = Vec::new();
+        w.write(&ev, "", &mut out);
+        let s = String::from_utf8(out).unwrap();
+        assert!(
+            s.contains(r#""data":{"Path":"a","User":"b","Path[2]":"c","Path[3]":"d"}"#),
+            "{s}"
+        );
     }
 }

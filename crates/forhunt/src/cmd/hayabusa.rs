@@ -5,18 +5,20 @@
 //! reachable, detections get forhunt ids (`<file key>:<record id>`) so the
 //! analyst can pivot with `forhunt show`.
 
-use std::collections::{BTreeMap, HashMap};
-use std::io::Read;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use forhunt_core::artifact::ParseOptions;
+use forhunt_core::filter::computer_matches;
 use forhunt_core::id::FileKey;
 use forhunt_core::{EventRef, Ts};
 use forhunt_output::json;
 use serde_json::Value;
 
 use crate::cli::HayabusaArgs;
+use crate::cmd::sigma::Grouped;
 use crate::common::{self, Ctx};
 use crate::facets::top;
 
@@ -181,15 +183,12 @@ fn read_input(path: &str) -> anyhow::Result<Vec<Value>> {
     Ok(out)
 }
 
-/// Resolves Hayabusa `EvtxFile` values to forhunt file keys, and Hayabusa
-/// record ids (`System/EventRecordID`) to record header ids, which differ in
-/// exported logs.
+/// Resolves Hayabusa `EvtxFile` values to forhunt file keys.
 struct KeyResolver {
     by_path: HashMap<PathBuf, (FileKey, PathBuf)>,
     /// Path components of each input, lowercased, last first.
     by_suffix: Vec<(Vec<String>, FileKey, PathBuf)>,
     cache: HashMap<String, Option<(FileKey, PathBuf)>>,
-    remap: HashMap<FileKey, HashMap<u64, u64>>,
 }
 
 impl KeyResolver {
@@ -198,7 +197,6 @@ impl KeyResolver {
             by_path: HashMap::new(),
             by_suffix: Vec::new(),
             cache: HashMap::new(),
-            remap: HashMap::new(),
         };
         if !paths.is_empty() {
             let inputs = ctx.open(paths)?;
@@ -248,25 +246,79 @@ impl KeyResolver {
         }
         if best.2 { None } else { best.1 }
     }
+}
 
-    /// Maps an `EventRecordID` to the record header id (identity for native logs).
-    fn record(&mut self, key: FileKey, path: &Path, erid: u64) -> u64 {
-        let map = self.remap.entry(key).or_insert_with(|| {
-            use forhunt_core::artifact::Source;
-            let mut m = HashMap::new();
-            if let Ok(src) = forhunt_core::evtx::EvtxSource::open(path, &ParseOptions::default()) {
-                for u in 0..src.units() {
-                    src.parse_unit(u, &mut |ev: &forhunt_core::EventView<'_>| {
-                        if ev.event_record_id != ev.id.record {
-                            m.insert(ev.event_record_id, ev.id.record);
-                        }
+/// An event of a scanned log, enough to tell that a detection is about it.
+struct Seen {
+    record: u64,
+    eid: u32,
+    ts: Ts,
+    computer: String,
+}
+
+/// The events of `path` whose `EventRecordID` is wanted. The record header id,
+/// which forhunt ids use, differs from it in exported logs.
+fn events_by_record_id(path: &Path, wanted: &HashSet<u64>) -> HashMap<u64, Vec<Seen>> {
+    use forhunt_core::artifact::Source;
+    let mut m: HashMap<u64, Vec<Seen>> = HashMap::new();
+    if let Ok(src) = forhunt_core::evtx::EvtxSource::open(path, &ParseOptions::default()) {
+        for u in 0..src.units() {
+            src.parse_unit(u, &mut |ev: &forhunt_core::EventView<'_>| {
+                if wanted.contains(&ev.event_record_id) {
+                    m.entry(ev.event_record_id).or_default().push(Seen {
+                        record: ev.id.record,
+                        eid: ev.event_id,
+                        ts: ev.ts,
+                        computer: ev.computer.to_lowercase(),
                     });
                 }
-            }
-            m
-        });
-        map.get(&erid).copied().unwrap_or(erid)
+            });
+        }
     }
+    m
+}
+
+/// Record numbers alone prove nothing: every log has a record 1000. The
+/// event must also be the detection's, by event id, host and time (Hayabusa
+/// can print whole seconds).
+fn is_event_of(d: &Det, e: &Seen) -> bool {
+    let host = d.computer.to_lowercase();
+    (d.eid == 0 || d.eid == e.eid as u64)
+        && (host.is_empty()
+            || computer_matches(&host, &e.computer)
+            || computer_matches(&e.computer, &host))
+        && d.ts.is_none_or(|t| t.0.abs_diff(e.ts.0) < 10_000_000)
+}
+
+/// Gives each detection the id of its event. Detections whose record in the
+/// log is another event, or is not there, get none: their number is returned.
+fn attach_ids(resolver: &mut KeyResolver, dets: &mut [Det]) -> usize {
+    let mut by_file: BTreeMap<PathBuf, (FileKey, Vec<usize>)> = BTreeMap::new();
+    for (i, d) in dets.iter().enumerate() {
+        if let (Some(f), Some(_)) = (&d.file, d.rid)
+            && let Some((key, path)) = resolver.resolve(f)
+        {
+            by_file.entry(path).or_insert((key, Vec::new())).1.push(i);
+        }
+    }
+    let mut unmatched = 0;
+    for (path, (file, idx)) in by_file {
+        let wanted: HashSet<u64> = idx.iter().filter_map(|&i| dets[i].rid).collect();
+        let seen = events_by_record_id(&path, &wanted);
+        for i in idx {
+            let d = &mut dets[i];
+            d.id = d
+                .rid
+                .and_then(|r| seen.get(&r))
+                .and_then(|v| v.iter().find(|e| is_event_of(d, e)))
+                .map(|e| EventRef {
+                    file,
+                    record: e.record,
+                });
+            unmatched += d.id.is_none() as usize;
+        }
+    }
+    unmatched
 }
 
 pub fn run(a: HayabusaArgs) -> anyhow::Result<()> {
@@ -301,18 +353,20 @@ pub fn run(a: HayabusaArgs) -> anyhow::Result<()> {
             skipped += 1;
             continue;
         };
-        let mut d = det(o);
-        if d.level < min {
+        let d = det(o);
+        // A level this forhunt does not know is shown, not hidden.
+        if d.level != 0 && d.level < min {
             below += 1;
             continue;
         }
-        if let (Some(f), Some(rid)) = (&d.file, d.rid)
-            && let Some((file, path)) = resolver.resolve(f)
-        {
-            let record = resolver.record(file, &path, rid);
-            d.id = Some(EventRef { file, record });
-        }
         dets.push(d);
+    }
+    let unmatched = attach_ids(&mut resolver, &mut dets);
+    if unmatched > 0 {
+        ctx.warn(&format!(
+            "{unmatched} detections have no id: the event with their record number in the logs \
+             given is another one (event id, host or time), or is not there"
+        ));
     }
     // Deterministic: time, then level desc, rule, record.
     dets.sort_by(|x, y| {
@@ -335,9 +389,9 @@ pub fn run(a: HayabusaArgs) -> anyhow::Result<()> {
 
     let mut out = common::output(&a.output)?;
     let mut buf = Vec::new();
-    if a.group {
-        write_groups(&ctx, &dets, a.limit, &mut buf);
-    }
+    let groups = a
+        .group
+        .then(|| write_groups(&ctx, &dets, a.limit, &mut buf));
     for &i in shown.iter().filter(|_| !a.group) {
         let d = &dets[i];
         buf.extend_from_slice(b"{\"id\":");
@@ -411,12 +465,14 @@ pub fn run(a: HayabusaArgs) -> anyhow::Result<()> {
     buf.extend_from_slice(b",\"shown\":");
     json::u64(
         &mut buf,
-        if a.group {
-            dets.len() as u64
-        } else {
-            shown.len() as u64
-        },
+        groups.as_ref().map_or(shown.len() as u64, |g| g.dets),
     );
+    if let Some(g) = &groups {
+        buf.extend_from_slice(b",\"groups\":");
+        json::u64(&mut buf, g.total as u64);
+        buf.extend_from_slice(b",\"groups_shown\":");
+        json::u64(&mut buf, g.shown as u64);
+    }
     buf.extend_from_slice(b",\"below_min_level\":");
     json::u64(&mut buf, below);
     if skipped > 0 {
@@ -469,6 +525,13 @@ pub fn run(a: HayabusaArgs) -> anyhow::Result<()> {
         buf.push(b']');
     }
     buf.push(b']');
+    if let Some(g) = groups.filter(|g| g.shown < g.total) {
+        let _ = write!(
+            buf,
+            ",\"note\":\"capped: {} of {} groups are shown, the most severe; raise --min-level or --limit\"",
+            g.shown, g.total
+        );
+    }
     if !a.group && dets.len() > shown.len() {
         buf.extend_from_slice(b",\"note\":\"capped: the most severe detections are shown; raise --min-level or --limit\"");
     }
@@ -479,7 +542,7 @@ pub fn run(a: HayabusaArgs) -> anyhow::Result<()> {
 
 /// Grouped output: one line per (rule, level, host), most severe first, then
 /// by first occurrence.
-fn write_groups(ctx: &Ctx, dets: &[Det], limit: usize, buf: &mut Vec<u8>) {
+fn write_groups(ctx: &Ctx, dets: &[Det], limit: usize, buf: &mut Vec<u8>) -> Grouped {
     struct G<'d> {
         level: u8,
         rule: &'d str,
@@ -586,6 +649,11 @@ fn write_groups(ctx: &Ctx, dets: &[Det], limit: usize, buf: &mut Vec<u8>) {
             buf.push(b'"');
         }
         buf.extend_from_slice(b"]}\n");
+    }
+    Grouped {
+        total: groups.len(),
+        shown: n,
+        dets: groups[..n].iter().map(|g| g.n).sum(),
     }
 }
 

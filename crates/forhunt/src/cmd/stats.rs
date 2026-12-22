@@ -12,7 +12,7 @@ use serde::Serialize;
 
 use crate::cli::{StatsArgs, StatsFormat};
 use crate::common::{self, Ctx, Totals};
-use crate::facets::top;
+use crate::facets::{fold_case, top};
 
 const ACCOUNT_FIELDS: &[&str] = &["TargetUserName", "User", "SubjectUserName", "AccountName"];
 const IP_FIELDS: &[&str] = &[
@@ -291,6 +291,7 @@ pub fn run(a: StatsArgs) -> anyhow::Result<()> {
 
     // Per-file derived values.
     let gap_min = a.gap_minutes.max(1);
+    agg.accounts = fold_case(std::mem::take(&mut agg.accounts));
     let mut quiet: Vec<(i64, String, i64, i64)> = Vec::new();
     for f in &mut agg.files {
         f.first = f.first_ts.map(|t| t.iso());
@@ -446,6 +447,10 @@ fn write_llm(
                 out.push(b']');
             }
             out.push(b']');
+            if f.record_id_gaps.len() > 10 {
+                out.extend_from_slice(b",\"rid_gaps_total\":");
+                json::u64(out, f.record_id_gaps.len() as u64);
+            }
         }
         out.extend_from_slice(b"}\n");
     }
@@ -620,7 +625,12 @@ fn write_llm(
         json::u64(out, *d as u64);
         out.push(b'}');
     }
-    out.extend_from_slice(b"]}\n");
+    out.push(b']');
+    if quiet.len() > n {
+        out.extend_from_slice(b",\"quiet_total\":");
+        json::u64(out, quiet.len() as u64);
+    }
+    out.extend_from_slice(b"}\n");
 }
 
 #[derive(Serialize)]

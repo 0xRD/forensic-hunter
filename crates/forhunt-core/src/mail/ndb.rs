@@ -47,8 +47,17 @@ pub struct Store {
     crypt: u8,
     pub nodes: BTreeMap<u32, Node>,
     blocks: HashMap<u64, Block>,
+    /// Block checksums are known to be right in this file: a mismatch is damage.
+    checked: bool,
     /// Pages of the two trees that could not be read.
     pub bad_pages: u64,
+}
+
+/// CRC-32 without the usual inversions ([MS-PST] 5.3).
+fn weak_crc(d: &[u8]) -> u32 {
+    let mut h = crc32fast::Hasher::new_with_initial(u32::MAX);
+    h.update(d);
+    !h.finalize()
 }
 
 #[cfg(unix)]
@@ -93,6 +102,7 @@ impl Store {
             crypt: *head.get(CRYPT).context("short header")?,
             nodes: BTreeMap::new(),
             blocks: HashMap::new(),
+            checked: false,
             bad_pages: 0,
         };
         let mut seen = HashSet::new();
@@ -100,7 +110,26 @@ impl Store {
         let bbt = u64_at(&head, ROOT_BBT).context("short header")?;
         store.tree(nbt, PAGE_NBT, 0, &mut seen);
         store.tree(bbt, PAGE_BBT, 0, &mut seen);
+        // Whoever wrote the file may not fill them in: believe a mismatch only
+        // where others match.
+        let checked = store.blocks.values().take(64).any(|b| {
+            let mut d = vec![0u8; b.cb as usize];
+            read_at(&store.file, &mut d, b.ib) && store.checksum(b) == Some(weak_crc(&d))
+        });
+        store.checked = checked;
         Ok(store)
+    }
+
+    /// The checksum in a block's trailer; 0 means none.
+    fn checksum(&self, b: &Block) -> Option<u32> {
+        let (align, trailer) = if self.wide_page { (512, 24) } else { (64, 16) };
+        let end = (b.cb as u64 + trailer).next_multiple_of(align);
+        let mut t = [0u8; 8];
+        let at = b.ib.checked_add(end - trailer)?;
+        if !read_at(&self.file, &mut t, at) || u16_at(&t, 0) != Some(b.cb) {
+            return None;
+        }
+        u32_at(&t, 4).filter(|c| *c != 0)
     }
 
     fn tree(&mut self, ib: u64, kind: u8, depth: u8, seen: &mut HashSet<u64>) {
@@ -174,6 +203,10 @@ pub struct Reader<'s> {
 }
 
 impl Reader<'_> {
+    pub fn wide_page(&self) -> bool {
+        self.store.wide_page
+    }
+
     pub fn damaged<T>(&self) -> Option<T> {
         self.bad.set(self.bad.get() + 1);
         None
@@ -208,6 +241,10 @@ impl Reader<'_> {
         if !read_at(&self.store.file, &mut d, b.ib) {
             return self.damaged();
         }
+        // Altered bytes are still worth reading, but not without a word.
+        if self.store.checked && self.store.checksum(&b).is_some_and(|c| c != weak_crc(&d)) {
+            self.damaged::<()>();
+        }
         if b.cb != b.inflated && b.inflated != 0 {
             let mut out = Vec::with_capacity(b.inflated as usize);
             let z = ZlibDecoder::new(&d[..]).take(b.inflated as u64);
@@ -226,7 +263,8 @@ impl Reader<'_> {
         Some(d)
     }
 
-    /// The data blocks of a node, through its `XBLOCK`s.
+    /// The data blocks of a node, through its `XBLOCK`s. One that cannot be
+    /// read is counted as damage and left empty: heap ids hold block numbers.
     pub fn data(&self, bid: u64) -> Vec<Vec<u8>> {
         let mut out = Vec::new();
         self.collect(bid, 2, &mut out);
@@ -235,6 +273,7 @@ impl Reader<'_> {
 
     fn collect(&self, bid: u64, levels: u8, out: &mut Vec<Vec<u8>>) {
         let Some(b) = self.block(bid) else {
+            out.push(Vec::new());
             return;
         };
         if bid & INTERNAL == 0 {

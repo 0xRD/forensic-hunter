@@ -7,10 +7,11 @@
 //! command-line auditing does not cover a `CommandLine~` query). Any match
 //! gives `HIT?` (to be confirmed by the analyst, with match counts and sample
 //! event ids); no match on covered queries gives `NO_HIT`; nothing covered
-//! gives `LOG_SOURCE_MISSING`. Queries using `stats`/`timeline`, and judgement
+//! gives `LOG_SOURCE_MISSING`. A clean answer from a damaged file says so
+//! (`PARTIAL SOURCE`), and so does the head of the report. Queries using `stats`/`timeline`, and judgement
 //! calls (thresholds, correlations, `NOT_APPLICABLE`), stay with the analyst.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
@@ -193,18 +194,28 @@ fn require_version(min: Option<&str>, own: &str) -> anyhow::Result<()> {
 
 /// A query's own `--channel` / `--event-id` win; what it leaves out comes
 /// from its check, so `-f TargetUserName~x` alone stays within the check's
-/// source instead of matching every event.
+/// source instead of matching every event. The check's event ids say nothing
+/// about another channel: a query on `UsnJrnl` in a check on `MFT` reads all
+/// of it when it names no id.
 fn scope(f: Filter, c: &Check) -> Filter {
     let f = if f.channel_list().is_empty() {
         f.channels(c.channels.clone())
     } else {
         f
     };
-    if f.event_id_list().is_none() {
+    let same = f
+        .channel_list()
+        .iter()
+        .any(|a| c.channels.iter().any(|b| same_channel(a, b)));
+    if same && f.event_id_list().is_none() {
         f.event_ids(c.event_ids.clone())
     } else {
         f
     }
+}
+
+fn same_channel(a: &str, b: &str) -> bool {
+    channel_matches(a, b) || channel_matches(b, a)
 }
 
 /// Pivot queries carry example values to replace with case data
@@ -228,8 +239,6 @@ fn is_placeholder(arg: &str) -> bool {
 struct Counts {
     /// Events of the check's declared channels and event ids.
     source: u64,
-    /// Only for `absence_is_no_hit`: events of its channels.
-    channel: u64,
     /// Per query: events of its source; of those, with its fields; matches.
     q_source: Vec<u64>,
     q_covered: Vec<u64>,
@@ -239,6 +248,41 @@ struct Counts {
 
 struct Part {
     counts: Vec<Counts>,
+    channels: Channels,
+}
+
+/// The channels met, each with the times of its first and last event.
+#[derive(Default)]
+struct Channels {
+    list: Vec<(String, Ts, Ts)>,
+    last: usize,
+}
+
+impl Channels {
+    fn add(&mut self, name: &str, first: Ts, last: Ts) {
+        // Events of a channel come in a row: look at the previous one first.
+        if self.list.get(self.last).is_none_or(|c| c.0 != name) {
+            self.last = match self.list.iter().position(|c| c.0 == name) {
+                Some(i) => i,
+                None => {
+                    self.list.push((name.to_string(), first, last));
+                    self.list.len() - 1
+                }
+            };
+        }
+        let c = &mut self.list[self.last];
+        c.1 = c.1.min(first);
+        c.2 = c.2.max(last);
+    }
+
+    /// First and last event of the channels `want` names.
+    fn span(&self, want: &[String]) -> Option<(Ts, Ts)> {
+        self.list
+            .iter()
+            .filter(|(c, ..)| want.iter().any(|w| channel_matches(w, c)))
+            .map(|(_, a, b)| (*a, *b))
+            .reduce(|x, y| (x.0.min(y.0), x.1.max(y.1)))
+    }
 }
 
 struct PartSink<'a> {
@@ -248,22 +292,14 @@ struct PartSink<'a> {
     /// Compiled queries by event id, and those without event ids.
     q_by_eid: &'a HashMap<u32, Vec<(usize, usize)>>,
     q_any: &'a [(usize, usize)],
-    /// Checks that need the channel count.
-    absence: &'a [usize],
     window: &'a Filter,
     part: &'a mut Part,
 }
 
 impl Sink for PartSink<'_> {
     fn event(&mut self, ev: &EventView<'_>) {
-        for &ci in self.absence {
-            let c = &self.checks[ci];
-            if c.channels.iter().any(|ch| channel_matches(ch, &ev.channel)) {
-                self.part.counts[ci].channel += 1;
-            }
-        }
-        let in_window = self.window.since.is_none_or(|t| ev.ts >= t)
-            && self.window.until.is_none_or(|t| ev.ts <= t);
+        self.part.channels.add(&ev.channel, ev.ts, ev.ts);
+        let in_window = self.window.want_time(ev.ts);
         if let Some(idx) = self.by_eid.get(&ev.event_id) {
             for &ci in idx {
                 let c = &self.checks[ci];
@@ -312,6 +348,9 @@ struct QueryResult {
     covered_events: u64,
     matches: u64,
     samples: Vec<String>,
+    /// How the log of the query sits outside the asked window, if it does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    outside_window: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -325,7 +364,22 @@ struct CheckResult {
     verified: bool,
     status: String,
     source_events: u64,
+    /// Damaged files that hold the logs of this check: what was lost there
+    /// could have matched.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    partial_source: Vec<String>,
     queries: Vec<QueryResult>,
+}
+
+/// What the run could not read, for the head of the report.
+struct Reading {
+    files: usize,
+    events: u64,
+    failed: usize,
+    damaged: Vec<String>,
+    bad_units: u64,
+    bad_records: u64,
+    problems: Vec<String>,
 }
 
 pub fn run(a: ChecklistArgs) -> anyhow::Result<()> {
@@ -336,6 +390,19 @@ pub fn run(a: ChecklistArgs) -> anyhow::Result<()> {
     let file: File = serde_json::from_str(&text)
         .with_context(|| format!("invalid checklists file {}", a.checks.display()))?;
     require_version(file.min_forhunt.as_deref(), env!("CARGO_PKG_VERSION"))?;
+    let mut tactics: Vec<&str> = file.checks.iter().map(|c| c.tactic.as_str()).collect();
+    tactics.sort_unstable();
+    tactics.dedup();
+    if let Some(t) = a
+        .tactic
+        .iter()
+        .find(|t| !tactics.iter().any(|k| k.eq_ignore_ascii_case(t)))
+    {
+        return Err(common::fail(
+            common::exit::USAGE,
+            format!("--tactic `{t}`: unknown; one of {}", tactics.join(", ")),
+        ));
+    }
     let checks: Vec<Check> = file
         .checks
         .into_iter()
@@ -402,9 +469,6 @@ pub fn run(a: ChecklistArgs) -> anyhow::Result<()> {
             }
         }
     }
-    let absence: Vec<usize> = (0..checks.len())
-        .filter(|&i| checks[i].absence_is_no_hit)
-        .collect();
     let window = ctx.filter(&crate::cli::FilterArgs {
         since: a.since.clone(),
         until: a.until.clone(),
@@ -422,15 +486,17 @@ pub fn run(a: ChecklistArgs) -> anyhow::Result<()> {
             .iter()
             .map(|q| Counts {
                 source: 0,
-                channel: 0,
                 q_source: vec![0; q.len()],
                 q_covered: vec![0; q.len()],
                 hits: vec![0; q.len()],
                 samples: vec![Vec::new(); q.len()],
             })
             .collect(),
+        channels: Channels::default(),
     };
     let mut total = empty();
+    // Per input: its channels, and whether something in it was unreadable.
+    let mut by_file: Vec<(BTreeSet<String>, bool)> = vec![Default::default(); inputs.sources.len()];
     let mut totals = Totals::default();
     let stop = AtomicBool::new(false);
     Engine::new(&ctx.pool).run(
@@ -445,7 +511,6 @@ pub fn run(a: ChecklistArgs) -> anyhow::Result<()> {
                     by_eid: &by_eid,
                     q_by_eid: &q_by_eid,
                     q_any: &q_any,
-                    absence: &absence,
                     window: &window,
                     part: &mut part,
                 };
@@ -456,9 +521,14 @@ pub fn run(a: ChecklistArgs) -> anyhow::Result<()> {
         },
         |u, (part, rep)| {
             totals.add(inputs.sources[u.source].path(), &rep);
+            let file = &mut by_file[u.source];
+            file.1 |= rep.bad_unit || rep.bad_records > 0 || !rep.errors.is_empty();
+            for (name, first, last) in part.channels.list {
+                total.channels.add(&name, first, last);
+                file.0.insert(name);
+            }
             for (t, p) in total.counts.iter_mut().zip(part.counts) {
                 t.source += p.source;
-                t.channel += p.channel;
                 for (qi, h) in p.hits.iter().enumerate() {
                     t.hits[qi] += h;
                     t.q_source[qi] += p.q_source[qi];
@@ -474,6 +544,13 @@ pub fn run(a: ChecklistArgs) -> anyhow::Result<()> {
     );
     progress.clear();
 
+    let damaged: BTreeMap<String, &BTreeSet<String>> = inputs
+        .sources
+        .iter()
+        .zip(&by_file)
+        .filter(|(_, (_, bad))| *bad)
+        .map(|(s, (channels, _))| (s.path().display().to_string(), channels))
+        .collect();
     let results: Vec<CheckResult> = checks
         .iter()
         .zip(&queries)
@@ -483,23 +560,65 @@ pub fn run(a: ChecklistArgs) -> anyhow::Result<()> {
             // pivot or stats/timeline queries were skipped needs review.
             let all_eval = !qs.is_empty() && qs.iter().all(|q| q.filter.is_some());
             let hit = k.hits.iter().any(|h| *h > 0);
-            let covered = k.q_covered.iter().any(|c| *c > 0);
+            // A log that starts after the asked window says nothing about it.
+            let outside: Vec<Option<(bool, String)>> = qs
+                .iter()
+                .map(|q| {
+                    let span = total.channels.span(q.filter.as_ref()?.channel_list())?;
+                    outside_window(&window, span)
+                })
+                .collect();
+            let after = |qi: usize| matches!(outside[qi], Some((true, _)));
+            let covered = (0..qs.len()).any(|qi| k.q_covered[qi] > 0 && !after(qi));
+            let too_late = !qs.is_empty()
+                && (0..qs.len()).all(|qi| after(qi) || k.q_covered[qi] == 0)
+                && (0..qs.len()).any(after);
+            // Every log the check reads is there: silence is an answer.
+            let silence = c.absence_is_no_hit
+                && qs
+                    .iter()
+                    .filter_map(|q| q.filter.as_ref())
+                    .flat_map(Filter::channel_list)
+                    .chain(&c.channels)
+                    .all(|ch| total.channels.span(std::slice::from_ref(ch)).is_some())
+                && !(0..qs.len()).any(after);
             let any_eval = qs.iter().any(|q| q.filter.is_some());
             let status = if hit {
                 "HIT?"
-            } else if k.channel > 0 {
+            } else if silence {
                 "NO_HIT"
-            } else if k.source == 0 && !covered {
-                "LOG_SOURCE_MISSING"
-            } else if any_eval && !covered && all_eval {
+            } else if c.absence_is_no_hit
+                && k.source == 0
+                && !too_late
+                && all_eval
+                && total.channels.span(&c.channels).is_some()
+            {
+                // One of its logs is there and silent, another is missing.
+                "REVIEW"
+            } else if too_late
+                || k.source == 0 && (c.absence_is_no_hit || !covered)
                 // Source events exist but none carries the tested fields.
+                || any_eval && !covered && all_eval
+            {
                 "LOG_SOURCE_MISSING"
             } else if all_eval {
                 "NO_HIT"
             } else {
                 "REVIEW"
             };
+            let partial_source = damaged
+                .iter()
+                .filter(|(_, channels)| {
+                    qs.iter()
+                        .filter_map(|q| q.filter.as_ref())
+                        .flat_map(Filter::channel_list)
+                        .chain(&c.channels)
+                        .any(|w| channels.iter().any(|ch| channel_matches(w, ch)))
+                })
+                .map(|(path, _)| path.clone())
+                .collect();
             CheckResult {
+                partial_source,
                 id: c.id.clone(),
                 title: c.title.clone(),
                 tactic: c.tactic.clone(),
@@ -519,6 +638,7 @@ pub fn run(a: ChecklistArgs) -> anyhow::Result<()> {
                         covered_events: k.q_covered[qi],
                         matches: k.hits[qi],
                         samples: k.samples[qi].iter().map(|(_, id)| id.to_string()).collect(),
+                        outside_window: outside[qi].as_ref().map(|(_, why)| why.clone()),
                     })
                     .collect(),
             }
@@ -528,7 +648,18 @@ pub fn run(a: ChecklistArgs) -> anyhow::Result<()> {
     let mut out = common::output(&a.output)?;
     let body = match a.format {
         ChecklistFormat::Json => serde_json::to_string_pretty(&results)? + "\n",
-        ChecklistFormat::Md => markdown(&results, &a.paths, a.actionable),
+        ChecklistFormat::Md => {
+            let reading = Reading {
+                files: inputs.sources.len(),
+                events: totals.records,
+                failed: inputs.failed,
+                damaged: damaged.keys().cloned().collect(),
+                bad_units: totals.bad_units,
+                bad_records: totals.bad_records,
+                problems: inputs.warnings.clone(),
+            };
+            markdown(&results, &a.paths, a.actionable, &reading)
+        }
     };
     common::write_out(&mut *out, body.as_bytes())?;
     common::flush(&mut *out)?;
@@ -536,7 +667,69 @@ pub fn run(a: ChecklistArgs) -> anyhow::Result<()> {
     totals.finish(&ctx, &inputs, started, "checked")
 }
 
-fn markdown(results: &[CheckResult], paths: &[String], actionable: bool) -> String {
+/// How a log that runs from `span.0` to `span.1` misses the asked window:
+/// `true` if it starts after it (nothing can be said about the window),
+/// `false` if its last event is before (a quiet log, or one that stops).
+fn outside_window(w: &Filter, span: (Ts, Ts)) -> Option<(bool, String)> {
+    if w.until.is_some_and(|u| span.0 > u) {
+        Some((
+            true,
+            format!("the log starts at {}, after the window", span.0),
+        ))
+    } else if w.since.is_some_and(|s| span.1 < s) {
+        Some((
+            false,
+            format!("the last event of the log is {}, before the window", span.1),
+        ))
+    } else {
+        None
+    }
+}
+
+/// The head of the report: what was read, and what was not.
+fn reading_lines(r: &Reading) -> String {
+    use std::fmt::Write;
+    const MAX: usize = 20;
+    let mut s = String::new();
+    let _ = writeln!(s, "Read: {} files, {} events.\n", r.files, r.events);
+    if r.failed == 0 && r.damaged.is_empty() && r.problems.is_empty() {
+        return s;
+    }
+    let _ = writeln!(
+        s,
+        "**Reading problems: {} unreadable files, {} damaged files ({} bad chunks, {} bad records).** \
+         What could not be read may hold events a check looks for: say so in the report.\n",
+        r.failed,
+        r.damaged.len(),
+        r.bad_units,
+        r.bad_records
+    );
+    let lines: Vec<String> = r
+        .damaged
+        .iter()
+        .map(|p| format!("damaged: {p}"))
+        .chain(r.problems.iter().map(|p| p.replace('\n', " ")))
+        .collect();
+    for l in lines.iter().take(MAX) {
+        let _ = writeln!(s, "- {l}");
+    }
+    if lines.len() > MAX {
+        let _ = writeln!(
+            s,
+            "- {} more, listed on stderr without `-q`",
+            lines.len() - MAX
+        );
+    }
+    s.push('\n');
+    s
+}
+
+fn markdown(
+    results: &[CheckResult],
+    paths: &[String],
+    actionable: bool,
+    reading: &Reading,
+) -> String {
     use std::fmt::Write;
     let mut s = String::new();
     let _ = writeln!(s, "# Checklist status\n");
@@ -547,6 +740,7 @@ fn markdown(results: &[CheckResult], paths: &[String], actionable: bool) -> Stri
          `NOT_APPLICABLE` where the check cannot apply (for example DC-only checks on a workstation).\n",
         paths.join(" ")
     );
+    s.push_str(&reading_lines(reading));
     let mut tactic = "";
     let mut summary: Vec<(String, [u32; 5])> = Vec::new();
     if actionable {
@@ -588,7 +782,12 @@ fn markdown(results: &[CheckResult], paths: &[String], actionable: bool) -> Stri
             .map(|e| e.to_string())
             .collect::<Vec<_>>()
             .join(",");
-        let evidence = match r.status.as_str() {
+        let mut evidence = match r.status.as_str() {
+            "LOG_SOURCE_MISSING" if r.queries.iter().any(|q| q.outside_window.is_some()) => r
+                .queries
+                .iter()
+                .find_map(|q| q.outside_window.clone())
+                .unwrap_or_default(),
             "LOG_SOURCE_MISSING" if r.source_events > 0 => format!(
                 "{} {} {} events, but none with the fields the queries test (e.g. 4688 without CommandLine)",
                 r.source_events,
@@ -598,7 +797,7 @@ fn markdown(results: &[CheckResult], paths: &[String], actionable: bool) -> Stri
             "LOG_SOURCE_MISSING" => {
                 format!("no {} {} events in the evidence", r.channels.join("/"), ids)
             }
-            "REVIEW" => format!(
+            "REVIEW" if r.queries.iter().any(|q| !q.evaluated) => format!(
                 "{} source events; queries need manual evaluation",
                 r.source_events
             ),
@@ -614,6 +813,8 @@ fn markdown(results: &[CheckResult], paths: &[String], actionable: bool) -> Stri
                         format!("not covered (no source events): `{query}`")
                     } else if q.covered_events == 0 {
                         format!("not covered (tested fields absent): `{query}`")
+                    } else if let Some(why) = &q.outside_window {
+                        format!("0 matches ({why}): `{query}`")
                     } else {
                         format!("0 matches: `{query}`")
                     }
@@ -621,6 +822,15 @@ fn markdown(results: &[CheckResult], paths: &[String], actionable: bool) -> Stri
                 .collect::<Vec<_>>()
                 .join("; "),
         };
+        if r.status == "REVIEW" && r.queries.iter().all(|q| q.evaluated) {
+            evidence = format!("one of its logs is not in the evidence; {evidence}");
+        }
+        if r.status == "NO_HIT" && !r.partial_source.is_empty() {
+            evidence = format!(
+                "PARTIAL SOURCE (damaged: {}); {evidence}",
+                r.partial_source.join(", ").replace('|', "\\|")
+            );
+        }
         let _ = writeln!(
             s,
             "| {} | {} | {} {} | {} | {} |",
