@@ -1243,3 +1243,13 @@ fn viewer_review_other_files() {
         assert!(!is_export(l), "{l}");
     }
 }
+
+/// Lines whose header a collector took off, and a `|` in a LEEF value.
+#[test]
+fn stripped_headers_and_pipes() {
+    let r = parse("mgd[94759]: UI_AUTH_EVENT: Authenticated user 'bob' assigned to class 'ops'");
+    let r = r.unwrap();
+    assert_eq!((r.product, r.get(F::User)), (Product::JuniperSrx, "bob"));
+    let r = parse("LEEF:1.0|Acme|EP|1|exec|sev=1 src=192.0.2.47 usrName=bob cmd=a | b").unwrap();
+    assert_eq!((r.get(F::SrcIp), r.get(F::User)), ("192.0.2.47", "bob"));
+}
