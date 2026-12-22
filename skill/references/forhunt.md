@@ -185,7 +185,11 @@ Every message in the file is an event. Reading guide: `mail-hunting.md`.
 `User` is the profile holding the file, `Mailbox` the store's name when it has one, and
 `Nid` links an attachment to its message.
 
-## Firewall and VPN
+## Firewall and VPN (beta)
+
+Beta: written from vendor formats and public samples. Check a finding that matters against its
+line (`show <id> -F raw`). Report a line that is misread or left as event 99 at
+<https://github.com/0xRD/forensic-hunter/issues>, with addresses and names replaced.
 
 Text logs are found by extension (`.log`, `.txt`, `.csv`, `.syslog`..., rotated names
 included), then taken only if one of their first 40 lines is recognised. Name a file directly

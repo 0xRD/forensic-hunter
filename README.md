@@ -40,7 +40,7 @@ for the picture.
   attachment (with SHA-256) and contact: sender, recipients with blind copies,
   links, body as text, headers, and drafts. Compressed and encrypted stores are
   read, and a mailbox of any size stays out of memory.
-- **Firewall and VPN logs**: Fortinet, Palo Alto, Cisco, Check Point, Sophos,
+- **Firewall and VPN logs (beta)**: Fortinet, Palo Alto, Cisco, Check Point, Sophos,
   Stormshield and [more](#supported-firewalls-and-vpns), with one set of event
   ids and field names for all, in the same timeline as the hosts.
 - **Sigma detection built in**: `forhunt sigma` runs Yamato Security's
@@ -162,6 +162,12 @@ Exit codes: 0 ok, 1 error, 2 usage, 3 no readable input, 4 corrupt input with `-
 Full reference: [skill/references/forhunt.md](skill/references/forhunt.md).
 
 ## Supported firewalls and VPNs
+
+> **Beta.** The parsers were written from vendor formats and public sample logs, not
+> yet from many production ones. If a line is missing, misread or left as event 99,
+> please [open an issue](https://github.com/0xRD/forensic-hunter/issues/new?title=Firewall%20log%3A%20)
+> with the vendor, the product and its version, and a few lines. Issues are public:
+> replace real addresses, names and serial numbers first.
 
 | Vendor | Products | Log formats | VPN |
 |---|---|---|---|

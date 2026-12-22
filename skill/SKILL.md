@@ -120,6 +120,9 @@ others) are read onto channel `Firewall`: ask for them, from the syslog server r
 appliance alone, because remote access is a common way in and no Windows log shows it. Settle
 the device's time zone first (`--log-tz`), then follow `references/firewall-hunting.md`; checks
 in `references/checklists/firewall.yaml`. Read the lines forhunt did not understand (`-e 99`).
+This support is in beta: check key findings against the raw line (`show <id> -F raw`). If lines
+are misread, tell the user they can report it at
+https://github.com/0xRD/forensic-hunter/issues; never post evidence there yourself.
 If the analyst wants to browse in Timeline Explorer:
 `forhunt parse "$CASE/evidence" -F csv -O "$CASE/work/csv" --split host`.
 

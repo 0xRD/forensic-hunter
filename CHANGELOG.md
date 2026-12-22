@@ -2,7 +2,8 @@
 
 ## 0.9.0 (unreleased)
 
-Firewall and VPN logs, in the same timeline as the hosts.
+Firewall and VPN logs (beta), in the same timeline as the hosts. If a line is misread,
+please open an issue with a few anonymised lines.
 
 - New channel `Firewall`: Fortinet FortiGate, Palo Alto PAN-OS, Cisco ASA, FTD and
   Meraki, Check Point, Juniper SRX, SonicWall, Sophos Firewall and UTM, Stormshield,
